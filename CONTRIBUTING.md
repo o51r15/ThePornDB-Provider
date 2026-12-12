@@ -11,8 +11,8 @@ curl -s http://your-server:8080/health | python3 -m json.tool
 curl -s http://your-server:8080/scenes/selftest | python3 -m json.tool
 ```
 
-Neither contains your token — `/health` reports only whether `TPDB_API_KEY`
-is *set* — so both are safe to paste.
+Neither contains your token (`/health` reports only whether `TPDB_API_KEY`
+is *set*), so both are safe to paste.
 
 Include those, your Plex version, the library type and the agent it uses. For
 a matching problem, set `TPDB_LOG_LEVEL=DEBUG` and include the line showing
@@ -41,8 +41,8 @@ Upstream is stubbed, so no API token is needed.
 
 **Every test here was written against a bug that actually happened.** That is
 the bar for new ones: if you're fixing something, add the test that would have
-caught it, and confirm it fails before your fix. Plain `unittest` — please
-don't add a framework.
+caught it, and confirm it fails before your fix. The suite is plain
+`unittest`; please don't add a framework.
 
 ## Things worth knowing before you change behaviour
 
@@ -50,7 +50,7 @@ These are the constraints that shaped the design. Changing them is fine, but
 know what you're trading.
 
 **Never turn an upstream failure into an empty success.** Plex reads an empty
-container as authoritative — this file matches nothing — and writes a
+container as authoritative (this file matches nothing) and writes a
 `local://` stub. Those are permanent: a refresh re-fetches metadata for
 already-matched items and never re-runs matching. `tpdb.get_json` returns
 `None` for a 404 and raises `UpstreamUnavailable` for everything else.
@@ -61,7 +61,7 @@ destroyed 4,222 of 4,223 lookups, each one becoming a confident "no match".
 
 **The retry loop runs on a miss, never on an outage.** `search_scenes` trims
 trailing words and retries. If an unanswered call were flattened into an empty
-list again, that loop would fire three more queries at a failing service —
+list again, that loop would fire three more queries at a failing service:
 twelve upstream requests per file, measured.
 
 **Cache entries are charged to a tier.** A scene library's parse queries are
@@ -75,16 +75,10 @@ are in-process; a second worker is a second cache.
 
 **Your token never reaches a log line or a response** at any level.
 
-## Style
+## Pull requests
 
-Plain Python, standard library where it will do, no new runtime dependency
-without a reason worth stating in the PR.
-
-Docstrings explain *why* a thing is the way it is, especially when it looks
-wrong. Most of the non-obvious code here exists because Plex does something
-undocumented, and the comment saying so is the point.
-
-Keep commits focused, and write the subject in the imperative.
+Say what broke and how you reproduced it, and keep each commit to one change.
+A three-line fix for a real symptom is more welcome than a refactor.
 
 ## Scope
 

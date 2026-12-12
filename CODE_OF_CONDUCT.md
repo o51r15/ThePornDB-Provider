@@ -10,25 +10,25 @@ working with less context than you have, and is probably tired. Criticise the
 code, not the person who wrote it. Accept that "no" is a complete answer to a
 feature request.
 
-Technical disagreement is welcome and useful — that's most of what a bug
+Technical disagreement is welcome and useful. That's most of what a bug
 tracker is for. There is a difference between "this approach breaks X" and
 "this is idiotic", and the difference matters.
 
 ## What isn't
 
 - Harassment, insults, or personal attacks
-- Discrimination or demeaning comments based on who someone is — age,
+- Discrimination or demeaning comments based on who someone is: age,
   disability, ethnicity, gender identity, nationality, race, religion, or
   sexual orientation
 - Sexual attention directed at another person here. What this software
   catalogues is not licence to aim it at the people in this repository
 - Publishing someone's private information without their permission
-- Sustained disruption — reopening settled arguments, brigading a thread,
+- Sustained disruption: reopening settled arguments, brigading a thread,
   following someone between issues to continue a fight
 
 ## Where this applies
 
-Issues, pull requests, discussions, commit messages, and the wiki — anywhere
+Issues, pull requests, discussions, commit messages, and the wiki: anywhere
 in this project's spaces. It also applies when you're representing the project
 somewhere else.
 

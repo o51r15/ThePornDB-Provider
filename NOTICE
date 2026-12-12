@@ -1,0 +1,19 @@
+tpdb-provider
+https://github.com/o51r15/ThePornDB-Provider
+
+This project is a rewrite of ThePornDB.bundle as a Plex custom metadata
+provider:
+
+  ThePornDB.bundle
+  https://github.com/ThePornDatabase/ThePornDB.bundle
+  by DirtyRacer1337 and the bundle's other contributors
+
+Its matching logic, preference set and ThePornDB field mapping were ported
+from the bundle, and the bundle's commit history is kept in this repository.
+
+ThePornDB.bundle does not carry a license. The MIT license in LICENSE covers
+the code written for this project. It does not grant any rights in material
+that belongs to the bundle's authors.
+
+If you are one of those authors and would like this handled differently,
+please open an issue.

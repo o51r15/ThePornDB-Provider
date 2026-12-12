@@ -4,8 +4,8 @@
 
 Open a [security advisory](https://github.com/o51r15/ThePornDB-Provider/security/advisories/new)
 rather than a public issue. If advisories are unavailable to you, open an issue
-that says only that you have a security report and asks for a contact route —
-do not include details in it.
+that says only that you have a security report and asks for a contact route.
+Don't include details in it.
 
 ## Scope and known exposure
 
@@ -20,7 +20,7 @@ provider API rather than bugs in this project:
 - **Your ThePornDB token lives in the provider's environment.** It is read
   from `TPDB_API_KEY` and sent only to `TPDB_API_BASE`
   (`https://api.theporndb.net` by default). Keep `.env` out of version
-  control — it is gitignored — and remember that `docker inspect` and the
+  control (it's gitignored), and remember that `docker inspect` and the
   process environment expose it to anyone with host access.
 
 The provider holds no user credentials, stores nothing to disk, and its cache
