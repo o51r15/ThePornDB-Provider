@@ -69,7 +69,15 @@ def run(query):
         report['error'] = 'TPDB_API_KEY is not set'
         return report
 
-    results = tpdb.search_scenes(query)
+    try:
+        results = tpdb.search_scenes(query)
+    except tpdb.UpstreamUnavailable as exc:
+        # Name the real problem rather than letting the app-level 503
+        # handler answer with its generic body - the whole point of a
+        # selftest is saying which step broke.
+        report['status'] = 'error'
+        report['error'] = 'upstream unavailable: %s' % exc
+        return report
     report['search'] = {'resultCount': len(results)}
 
     if not results:

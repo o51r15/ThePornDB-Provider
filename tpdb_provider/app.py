@@ -86,10 +86,7 @@ def make_provider(name, identifier, title, kind):
             return box([])
 
         # An explicit guid, or a TPDB id embedded in the title/filename, is exact.
-        scene_id = None
-        guid = hints.get('guid') or ''
-        if guid.startswith(identifier + '://'):
-            scene_id = guid.rsplit('/', 1)[-1]
+        scene_id = mapping.own_guid_id(hints, identifier) or None
         if not scene_id:
             scene_id = (mapping.extract_id(mapping.hint(hints, mapping.TITLE_KEYS))
                         or mapping.extract_id(mapping.hint(hints, mapping.FILE_KEYS)))
@@ -207,6 +204,20 @@ def create_app():
             'selftest': '/scenes/selftest?q=<title>',
             'cache': tpdb.cache_stats(),
         })
+
+    @app.errorhandler(tpdb.UpstreamUnavailable)
+    def upstream_down(err):
+        """ThePornDB did not answer - say so, loudly.
+
+        Registered on the app rather than per blueprint so that every
+        provider, /tv included, is covered, and so that a code path which
+        forgets to handle it still fails safe. The alternative Plex sees is
+        an empty container, which it believes permanently.
+        """
+        return jsonify({
+            'error': 'upstream unavailable',
+            'detail': 'ThePornDB did not answer; try again',
+        }), 503, {'Retry-After': '300'}
 
     @app.errorhandler(400)
     def bad_request(err):

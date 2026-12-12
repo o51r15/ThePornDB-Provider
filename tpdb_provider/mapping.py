@@ -133,6 +133,60 @@ FILE_KEYS = ('filename', 'file', 'fileName', 'path', 'filePath', 'file_path')
 YEAR_KEYS = ('year', 'releaseYear', 'release_year')
 HASH_KEYS = ('hash', 'openSubtitlesHash', 'openSubtitleHash',
              'opensubtitlesHash', 'osHash')
+GUID_KEYS = ('guid', 'guids', 'Guid')
+
+
+def guid_values(hints):
+    """Every GUID string in a match request, whatever shape it arrived in.
+
+    The old code read `hints['guid']` and nothing else, so a GUID that
+    arrived in the `Guid` list - which is how Plex sends them on several
+    request shapes - was invisible and the lookup fell back to a filename
+    search. A GUID is exact and a filename search is not, so on a Fix
+    Match that was the difference between the correction sticking and
+    Plex re-deciding for itself.
+
+    Handles a bare string, a list of strings, and a list of
+    {"id": "..."} objects, which are all forms seen in the wild.
+    """
+    out = []
+
+    def add(value):
+        if isinstance(value, str):
+            value = value.strip()
+            if value:
+                out.append(value)
+        elif isinstance(value, dict):
+            add(value.get('id') or value.get('guid'))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                add(item)
+
+    for key in GUID_KEYS:
+        if key in hints:
+            add(hints.get(key))
+    return out
+
+
+def own_guid_id(hints, identifier):
+    """Our own rating key out of any GUID in the request, or ''.
+
+    Ours look like `<identifier>://movie/<uuid>`.
+    """
+    prefix = '%s://' % identifier
+    for value in guid_values(hints):
+        if value.startswith(prefix):
+            rest = value[len(prefix):].split('?', 1)[0]
+            # Ours are `<identifier>://<type>/<id>`. Require the separator
+            # and a non-empty tail: rstrip()ing the slash off `://movie/`
+            # and taking the last segment returns "movie", which is a type
+            # name happily used as a scene id.
+            if '/' not in rest:
+                continue
+            tail = rest.rsplit('/', 1)[-1]
+            if tail:
+                return tail
+    return ''
 
 
 def hint(hints, keys):

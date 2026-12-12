@@ -168,7 +168,7 @@ class TVTest(unittest.TestCase):
             3: {'data': [scene('c', '2019-03-03', 'c')], 'meta': {'last_page': 3}},
         }
         with mock.patch.object(tpdb, 'get_json',
-                               side_effect=lambda p, q=None: pages[q['page']]):
+                               side_effect=lambda p, q=None, tier=None: pages[q['page']]):
             got = tpdb.scenes_for_site(92)
         self.assertEqual([s['id'] for s in got], ['a', 'c'])
 
@@ -179,14 +179,14 @@ class TVTest(unittest.TestCase):
             3: {'data': [scene('c', '2019-03-03', 'c')], 'meta': {'last_page': 3}},
         }
         with mock.patch.object(tpdb, 'get_json',
-                               side_effect=lambda p, q=None: pages[q['page']]):
+                               side_effect=lambda p, q=None, tier=None: pages[q['page']]):
             got = tpdb.scenes_for_site(92)
         self.assertEqual([s['id'] for s in got], ['a', 'b', 'c'])
 
     def test_scenes_for_site_respects_page_cap(self):
         page = {'data': [scene('a', '2019-01-01', 'a')], 'meta': {'last_page': 999}}
         calls = []
-        def fake(p, q=None):
+        def fake(p, q=None, tier=None):
             calls.append(q['page'])
             return page
         with mock.patch.object(tpdb, 'get_json', side_effect=fake):
@@ -514,7 +514,7 @@ class SiteWalkCachingTests(unittest.TestCase):
         importlib.reload(tpdb)
         importlib.reload(tv)
 
-    def _get_json(self, path, params=None):
+    def _get_json(self, path, params=None, tier=None):
         if path == '/scenes' and params and 'site_id' in params:
             self.pages += 1
             return {'data': self.scenes, 'meta': {'last_page': 1}}
@@ -638,6 +638,82 @@ class SweepTVTests(unittest.TestCase):
                           json={'type': 2,
                                 'filename': '/tv/Baby Got Boobs/BGB.2019-01-25.mkv'})
         self.assertNotIn('.mkv', seen.get('q', ''))
+
+
+class TvImagesRouteTests(unittest.TestCase):
+    """Plex asks every item for /images, whatever the manifest declares.
+
+    It is not in the feature list and not documented, but the requests are
+    real and a 404 is retried hard - eight times per show in the logs that
+    made TheTVDB-Provider add the route. The three movie providers have had
+    one since the start; /tv never did.
+    """
+
+    def setUp(self):
+        self.app = create_app().test_client()
+
+    def test_a_show_serves_its_artwork(self):
+        with mock.patch.object(tpdb, 'get_site', return_value=SITE):
+            resp = self.app.get('/tv/library/metadata/show-92/images')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()['MediaContainer']
+        self.assertIn('Image', body)
+        self.assertEqual(body['size'], len(body['Image']))
+
+    def test_a_season_serves_artwork(self):
+        with mock.patch.object(tpdb, 'get_site', return_value=SITE):
+            resp = self.app.get('/tv/library/metadata/season-92-2019/images')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('Image', resp.get_json()['MediaContainer'])
+
+    def test_an_episode_serves_artwork(self):
+        with mock.patch.object(tpdb, 'get_scene', return_value=SCENES[0]):
+            resp = self.app.get('/tv/library/metadata/ep-aaa/images')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('Image', resp.get_json()['MediaContainer'])
+
+    def test_a_missing_site_is_a_404_not_an_empty_container(self):
+        with mock.patch.object(tpdb, 'get_site', return_value=None):
+            resp = self.app.get('/tv/library/metadata/show-92/images')
+        self.assertEqual(resp.status_code, 404)
+
+    def test_an_unparseable_key_is_a_404(self):
+        resp = self.app.get('/tv/library/metadata/garbage/images')
+        self.assertEqual(resp.status_code, 404)
+
+
+class EpisodeStillTests(unittest.TestCase):
+    """An episode's picture must be announced as a still, not a poster.
+
+    Ported from TheTVDB 1.3.1: Plex lists and selects `snapshot` entries
+    under Edit > Poster for a type-4 item; a `coverPoster` entry on an
+    episode is not offered there at all.
+    """
+
+    def setUp(self):
+        self.app = create_app().test_client()
+
+    def _episode(self):
+        with mock.patch.object(tpdb, 'get_scene', return_value=SCENES[0]):
+            resp = self.app.get('/tv/library/metadata/ep-aaa')
+        return resp.get_json()['MediaContainer']['Metadata'][0]
+
+    def test_the_episode_picture_is_a_snapshot(self):
+        types = [i['type'] for i in self._episode().get('Image', [])]
+        self.assertIn('snapshot', types)
+
+    def test_it_is_not_announced_as_a_cover_poster(self):
+        types = [i['type'] for i in self._episode().get('Image', [])]
+        self.assertNotIn('coverPoster', types)
+
+    def test_thumb_is_unchanged(self):
+        self.assertTrue(self._episode().get('thumb'))
+
+    def test_the_images_route_serves_the_same_still(self):
+        with mock.patch.object(tpdb, 'get_scene', return_value=SCENES[0]):
+            resp = self.app.get('/tv/library/metadata/ep-aaa/images')
+        types = [i['type'] for i in resp.get_json()['MediaContainer']['Image']]
+        self.assertIn('snapshot', types)
 
 
 if __name__ == '__main__':

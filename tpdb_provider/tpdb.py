@@ -1,5 +1,4 @@
 """Thin client for the ThePornDB API."""
-import collections
 import logging
 import re
 import threading
@@ -8,66 +7,83 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
+from . import cache_core
 from .config import config
 
 log = logging.getLogger(__name__)
 
+
+class UpstreamUnavailable(Exception):
+    """ThePornDB did not answer, or answered something we cannot act on.
+
+    Deliberately distinct from "no such record", which is a legitimate and
+    very common answer for a scene library: plenty of filenames genuinely
+    parse to nothing.
+
+    The distinction matters because Plex treats an empty 200 as
+    authoritative - this file matches nothing - and writes a `local://`
+    stub for it. Those stubs are permanent: a refresh re-fetches metadata
+    for items already matched and never re-runs matching. So an outage
+    answered with an empty container silently destroys a library, while an
+    outage answered with a 503 is retried later and costs nothing.
+
+    Raised rather than returned so that a caller which forgets to check
+    still fails safe: the app-level handler turns it into a 503, where a
+    sentinel nobody looked at would become an empty container again.
+    """
+
+
 _local = threading.local()
-# LRU, so the cache can be bounded. A plain dict only ever dropped an entry
-# when that same key was read again after expiry, so anything fetched once
-# and never re-read was held for the life of the process - and the TV path
-# caches whole site pages.
-_cache = collections.OrderedDict()
-_cache_lock = threading.Lock()
-_last_sweep = 0.0
+
+# Tiered cache. See cache_core for why a scene library cannot use one flat
+# pool: parse queries are one key per file and would otherwise evict the
+# handful of /sites records that every scene's collections depend on.
+_cache = cache_core.Cache(
+    max_entries=config.cache_max_entries,
+    budgets={
+        cache_core.SEARCH: config.cache_search_entries,
+        cache_core.RECORD: config.cache_record_entries,
+        cache_core.SITE: config.cache_site_entries,
+        cache_core.NEGATIVE_TIER: config.cache_negative_entries,
+    })
+
+_TIER_TTL = {
+    cache_core.SEARCH: 'search_cache_ttl',
+    cache_core.RECORD: 'cache_ttl',
+    cache_core.SITE: 'site_cache_ttl',
+}
 
 
-def _sweep(now):
-    """Drop every expired entry. Caller holds the lock."""
-    global _last_sweep
-    _last_sweep = now
-    cutoff = now - config.cache_ttl
-    for key in [k for k, (ts, _) in _cache.items() if ts <= cutoff]:
-        _cache.pop(key, None)
+def _ttl_for(tier):
+    """TTL for a tier, or 0 when caching is off entirely.
+
+    TPDB_CACHE_TTL=0 remains the single kill switch it has always been,
+    so setting it still disables every tier rather than leaving the long
+    site TTL quietly running.
+    """
+    if config.cache_ttl <= 0:
+        return 0
+    return getattr(config, _TIER_TTL.get(tier, 'cache_ttl'), config.cache_ttl)
+
+
+def _unavailable(message):
+    """Log and raise. Counted so /health shows whether 503s are firing."""
+    _cache.upstream_unavailable += 1
+    log.error('upstream unavailable: %s', message)
+    raise UpstreamUnavailable(message)
 
 
 def cache_stats():
-    with _cache_lock:
-        return {'entries': len(_cache), 'maxEntries': config.cache_max_entries,
-                'ttl': config.cache_ttl}
+    stats = _cache.stats()
+    stats['ttl'] = config.cache_ttl
+    stats['searchTtl'] = config.search_cache_ttl
+    stats['siteTtl'] = config.site_cache_ttl
+    stats['negativeTtl'] = config.negative_cache_ttl
+    return stats
 
 
-def _cache_get(key):
-    if config.cache_ttl <= 0:
-        return None
-    now = time.time()
-    with _cache_lock:
-        hit = _cache.get(key)
-        if not hit:
-            return None
-        ts, value = hit
-        if now - ts > config.cache_ttl:
-            _cache.pop(key, None)
-            return None
-        _cache.move_to_end(key)
-    return value
-
-
-def _cache_put(key, value):
-    if config.cache_ttl <= 0:
-        return
-    now = time.time()
-    cap = max(1, config.cache_max_entries)
-    with _cache_lock:
-        _cache[key] = (now, value)
-        _cache.move_to_end(key)
-        # Expired entries go even while idle, not only when re-read.
-        if now - _last_sweep > config.cache_ttl:
-            _sweep(now)
-        if len(_cache) > cap:
-            _sweep(now)
-            while len(_cache) > cap:
-                _cache.popitem(last=False)
+def cache_clear():
+    _cache.clear()
 
 
 def _get_session():
@@ -88,19 +104,47 @@ def _headers():
     return headers
 
 
-def get_json(path, params=None):
+def get_json(path, params=None, tier=cache_core.RECORD):
     """GET an API path, returning the decoded body or None.
+
+    None means 404 and nothing else. Anything that is not an answer -
+    a transport failure, a 5xx after retries, an unreadable body, any
+    other 4xx - raises UpstreamUnavailable.
+
+    `tier` charges the cache entry to a budget; see cache_core.
 
     Retries transient failures with a real backoff (the old bundle's
     `sleep_time * x` multiplied by zero on the first pass).
     """
     url = config.api_base.rstrip('/') + path
     cache_key = (url, tuple(sorted((params or {}).items())))
+    ttl = _ttl_for(tier)
 
-    cached = _cache_get(cache_key)
-    if cached is not None:
+    cached = _cache.get(cache_key, ttl)
+    if cached is cache_core.NEGATIVE:
+        return None
+    if cached is not cache_core.MISSING:
         return cached
 
+    # Single-flight: Plex fires concurrent requests, and without this the
+    # same uncached site record is fetched once per waiting thread. Buys
+    # nothing for one-shot parse keys and a lot for /sites/{id} during a
+    # scan of one site's files.
+    lock = _cache.key_lock(cache_key)
+    with lock:
+        cached = _cache.get(cache_key, ttl)
+        if cached is cache_core.NEGATIVE:
+            _cache.coalesced += 1
+            return None
+        if cached is not cache_core.MISSING:
+            _cache.coalesced += 1
+            return cached
+        return _fetch_json(url, params, cache_key, ttl, tier)
+
+
+def _fetch_json(url, params, cache_key, ttl, tier):
+    """The uncached fetch. Caller holds this key's single-flight lock."""
+    _cache.upstream_calls += 1
     delay = 1.0
     last_error = None
     for attempt in range(1, config.retries + 1):
@@ -110,26 +154,39 @@ def get_json(path, params=None):
                                       timeout=config.timeout)
         except requests.RequestException as exc:
             last_error = exc
+            _cache.upstream_errors += 1
             log.warning('request failed (attempt %d/%d) %s: %s',
                         attempt, config.retries, url, exc)
         else:
             if resp.status_code == 404:
+                # The one status that genuinely means "no such record".
+                # Remembered, in its own budget, so Plex's repeat lookups
+                # for the same missing item cost nothing.
+                if ttl > 0:
+                    _cache.put(cache_key, cache_core.NEGATIVE)
                 return None
             if resp.ok:
                 try:
                     body = resp.json()
                 except ValueError as exc:
-                    log.error('non-JSON response from %s: %s', url, exc)
-                    return None
-                _cache_put(cache_key, body)
+                    # A 200 we cannot read is not an answer.
+                    _unavailable('non-JSON response from %s: %s' % (url, exc))
+                if ttl > 0:
+                    _cache.put(cache_key, body, tier)
                 return body
-            # 4xx other than 404 will not improve on retry
+            # Every other 4xx is a problem with OUR request - a bad
+            # parameter, a rejected key, a rate limit - and is not evidence
+            # that this file matches nothing. Answering it with an empty
+            # container is how the oshash bug destroyed 4222 of 4223
+            # lookups: TPDB replied 422 "The hash must be valid hash." to
+            # every one, and every one became a confident "no match".
+            # 4xx will not improve on retry, so fail immediately.
             if 400 <= resp.status_code < 500:
-                log.error('upstream %s for %s params=%s body=%s',
-                          resp.status_code, url, params,
-                          (resp.text or '')[:200])
-                return None
+                _unavailable(
+                    'upstream %s for %s params=%s body=%s'
+                    % (resp.status_code, url, params, (resp.text or '')[:200]))
             last_error = 'HTTP %s' % resp.status_code
+            _cache.upstream_errors += 1
             log.warning('upstream %s (attempt %d/%d) %s',
                         resp.status_code, attempt, config.retries, url)
 
@@ -137,8 +194,7 @@ def get_json(path, params=None):
             time.sleep(delay)
             delay *= 2
 
-    log.error('giving up on %s: %s', url, last_error)
-    return None
+    _unavailable('giving up on %s: %s' % (url, last_error))
 
 
 OSHASH_RE = re.compile(r'^[0-9a-fA-F]{16}$')
@@ -158,12 +214,28 @@ def _search_once(query, oshash, kind):
         params['hash'] = str(oshash).strip()
     elif oshash:
         log.debug('ignoring unusable hash %r', oshash)
-    body = get_json('/%s' % kind, params)
+    body = get_json('/%s' % kind, params, tier=cache_core.SEARCH)
     if not body:
+        # 404 only: the collection answered, and there is nothing there.
         return []
-    if body.get('error'):
-        log.error('upstream error: %s', body['error'])
-        return []
+    if 'data' not in body:
+        # A 200 without `data` is not a result set, so we cannot tell it
+        # apart from a miss and must not answer authoritatively.
+        #
+        # Probed against the live API 2026-12-11 with nine unparseable
+        # queries - garbage, punctuation, 600 characters of junk, unicode,
+        # release-style names: every one answered 200 with `data` present
+        # and zero rows. So an ordinary "no match" never reaches this
+        # branch, and a scene library will not start 503ing on filenames
+        # TPDB simply cannot parse.
+        #
+        # The old `body.get('error')` test this replaces was dead code:
+        # TPDB does not use an `error` key at all. Its failures carry
+        # `message` (404) or `errors` plus `message` (422), and both of
+        # those are non-2xx and already handled in get_json. Keying on the
+        # absence of `data` means the guard does not depend on guessing
+        # which error key a future response might use.
+        _unavailable('200 without data; keys=%s' % sorted(body)[:8])
     return body.get('data') or []
 
 
@@ -179,7 +251,20 @@ def search_scenes(query, oshash=None, kind='scenes'):
 
     Only runs on a miss, never trims below two words, and is bounded by
     TPDB_MATCH_RETRY_DEPTH.
+
+    It must run only on a *miss*, never on an outage. _search_once used to
+    flatten an unanswered call into [], so a dead upstream looked like a
+    miss and this loop fired three more queries at it - each with its own
+    TPDB_RETRIES attempts and backoff, so up to twelve requests per file,
+    aimed at a service already failing, and still ending in a confident
+    "no match". UpstreamUnavailable now propagates out of the first call
+    and the loop never starts.
     """
+    if len(('%s' % (query or '')).strip()) < config.min_query_length:
+        log.debug('query %r is too short to be meaningful; not searching',
+                  query)
+        return []
+
     rows = _search_once(query, oshash, kind)
     if rows:
         return rows
@@ -200,14 +285,14 @@ def search_scenes(query, oshash=None, kind='scenes'):
 
 def get_scene(scene_id, add_to_collection=False, kind='scenes'):
     params = {'add_to_collection': 1} if add_to_collection else None
-    body = get_json('/%s/%s' % (kind, scene_id), params)
+    body = get_json('/%s/%s' % (kind, scene_id), params, tier=cache_core.RECORD)
     if not body:
         return None
     return body.get('data')
 
 
 def get_site(site_id):
-    body = get_json('/sites/%s' % site_id)
+    body = get_json('/sites/%s' % site_id, tier=cache_core.SITE)
     if not body:
         return None
     return body.get('data')
@@ -216,7 +301,7 @@ def get_site(site_id):
 def search_sites(query):
     """Site search. Only `q` actually filters - `search`/`parse` are ignored
     upstream and return the whole 103k-row site table."""
-    body = get_json('/sites', {'q': query})
+    body = get_json('/sites', {'q': query}, tier=cache_core.SITE)
     if not body:
         return []
     return body.get('data') or []
@@ -240,14 +325,15 @@ def scenes_for_site(site_id, max_pages=None):
     # below does not help at TPDB_CACHE_TTL=0 and still costs a thread pool
     # and 41 lookups per walk, so memoize the assembled list too.
     memo_key = ('scenes_for_site', site_id, max_pages)
-    memo = _cache_get(memo_key)
-    if memo is not None:
+    memo = _cache.get(memo_key, _ttl_for(cache_core.SITE))
+    if memo not in (cache_core.MISSING, cache_core.NEGATIVE):
         # a copy, so a caller mutating the result cannot corrupt the cache
         return list(memo)
 
     per_page = config.site_page_size
     first = get_json('/scenes', {'site_id': site_id, 'page': 1,
-                                 'per_page': per_page})
+                                 'per_page': per_page},
+                     tier=cache_core.SITE)
     if not first:
         return []
 
@@ -260,7 +346,8 @@ def scenes_for_site(site_id, max_pages=None):
         last = 1
     last = min(last, max_pages)
     if last <= 1:
-        _cache_put(memo_key, scenes)
+        if _ttl_for(cache_core.SITE) > 0:
+            _cache.put(memo_key, scenes, cache_core.SITE)
         return list(scenes)
 
     pages = list(range(2, last + 1))
@@ -270,16 +357,27 @@ def scenes_for_site(site_id, max_pages=None):
         futures = {
             pool.submit(get_json, '/scenes',
                         {'site_id': site_id, 'page': p,
-                         'per_page': per_page}): p
+                         'per_page': per_page},
+                        cache_core.SITE): p
             for p in pages
         }
+        down = None
         for future in as_completed(futures):
             page = futures[future]
             try:
                 bodies[page] = future.result()
+            except UpstreamUnavailable as exc:
+                # One unanswered page means the walk is incomplete, and a
+                # short episode list is as misleading to Plex as an empty
+                # one. Remember it and fail the whole walk below rather
+                # than quietly serving a truncated season.
+                down = down or exc
+                bodies[page] = None
             except Exception as exc:
                 log.warning('page %d of site %s failed: %s', page, site_id, exc)
                 bodies[page] = None
+    if down is not None:
+        raise down
 
     # reassemble in page order so date sorting downstream is stable
     for page in pages:
@@ -289,5 +387,6 @@ def scenes_for_site(site_id, max_pages=None):
         scenes.extend(s for s in (body.get('data') or [])
                       if isinstance(s, dict))
 
-    _cache_put(memo_key, scenes)
+    if _ttl_for(cache_core.SITE) > 0:
+        _cache.put(memo_key, scenes, cache_core.SITE)
     return list(scenes)

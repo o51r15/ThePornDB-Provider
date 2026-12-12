@@ -54,12 +54,34 @@ class Config(object):
     api_key = _str('TPDB_API_KEY')
     timeout = _int('TPDB_TIMEOUT', 30)
     retries = _int('TPDB_RETRIES', 3)
+    # Record lookups (/scenes/{id} and friends). Also the general default.
     cache_ttl = _int('TPDB_CACHE_TTL', 3600)
+    # Search results. Short on purpose: on a scene library a parse query
+    # is keyed on the filename, so it is a one-shot entry whose only job
+    # is surviving Plex's match -> metadata -> images sequence for one
+    # item and its retries, not being useful tomorrow.
+    search_cache_ttl = _int('TPDB_SEARCH_CACHE_TTL', 600)
+    # Site, parent and network records. These are the only entries with
+    # real cross-file reuse - every scene in a site shares them - and they
+    # change rarely, so they are held for a week.
+    site_cache_ttl = _int('TPDB_SITE_CACHE_TTL', 604800)
+    # How long a known-absent record is remembered. Plex retries a failed
+    # lookup hard; without this each retry is a fresh upstream call for a
+    # record already known to be missing.
+    negative_cache_ttl = _int('TPDB_NEGATIVE_CACHE_TTL', 300)
     # Hard ceiling on cached upstream responses. A site page holds up to
     # TPDB_SITE_PAGE_SIZE scenes, so this bounds memory; without a cap the
     # cache only ever dropped an entry when that exact key was requested
     # again after expiry, and grew for the life of the process.
+    #
+    # Split across tiers with separate budgets rather than pooled: see
+    # cache_core. One flat pool let a library scan's one-shot parse keys
+    # evict the handful of site records everything else depends on.
     cache_max_entries = _int('TPDB_CACHE_MAX_ENTRIES', 1000)
+    cache_search_entries = _int('TPDB_CACHE_SEARCH_ENTRIES', 0)
+    cache_record_entries = _int('TPDB_CACHE_RECORD_ENTRIES', 0)
+    cache_site_entries = _int('TPDB_CACHE_SITE_ENTRIES', 0)
+    cache_negative_entries = _int('TPDB_CACHE_NEGATIVE_ENTRIES', 0)
 
     # --- provider identity ---
     identifier = _str('TPDB_IDENTIFIER', 'tv.plex.agents.custom.theporndb.scenes')
@@ -88,6 +110,15 @@ class Config(object):
     # to strip blindly, so trimming finds it without guessing at real title
     # words. 0 disables.
     match_retry_depth = _int('TPDB_MATCH_RETRY_DEPTH', 3)
+    # Shortest query worth sending. Probed against the live API
+    # 2026-12-11: TPDB does a loose substring search, so a one-character
+    # query is answered with a full page of real-but-arbitrary matches
+    # ('a' -> "A Kink a Day...", 'x' -> "X Size"). Plex takes the top row
+    # on an automatic match, so a filename that cleans down that far
+    # would bind to whatever happened to sort first. Two is deliberate
+    # rather than cautious: '69' and '1' already return nothing, so the
+    # only thing this blocks is the length that cannot carry meaning.
+    min_query_length = _int('TPDB_MIN_QUERY_LENGTH', 2)
     max_results = _int('TPDB_MAX_RESULTS', 20)
     max_page_size = _int('TPDB_MAX_PAGE_SIZE', 500)
 

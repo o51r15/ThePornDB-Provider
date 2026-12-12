@@ -10,7 +10,6 @@ venv/
 __pycache__/
 *.py[cod]
 tests/
-tools/
 README.md
 LICENSE
 SECURITY.md

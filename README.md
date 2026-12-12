@@ -35,10 +35,12 @@ One container serves four providers off separate paths, so a single deployment c
 - **TV hierarchy** — optional `/tv` provider models the site as a show, release years as seasons, scenes as episodes
 - **Hint-name tolerant** — title, file, year and hash are each resolved from every key name Plex has been observed to use, so a movie request arriving as `name`/`file` matches the same as a scene one arriving as `title`/`filename`
 - **Concurrent upstream paging** — a site's scene list is fetched in parallel at 100 per page; a 4000-scene site went from 201 serial requests to 41, cold listing 36s → 3s
-- **Response caching** — in-process TTL cache keyed on URL and params, so Plex's repeated children calls cost nothing
+- **Tiered response caching** — four budgets, not one pool: a scan's one-shot parse keys can't evict the `/sites` records every scene's collections depend on. Negative caching, single-flight coalescing, and hit/miss/upstream counters on `/health`
+- **Honest failures** — an upstream outage answers `503`, never an empty container. Plex treats an empty `200` as final and writes permanent `local://` stubs; an outage used to cost 12 upstream requests per file and still produce a confident "no match"
 - **Self-check endpoint** — `/scenes/selftest` makes a real API call and reports exactly which upstream fields are present, missing or empty
 - **Bulk renamer** — `tools/rename_for_plex.py` converts a library to the only naming Plex's TV scanner can number, resolving every file against TPDB for the real title; dry run by default
-- **52 tests** — every one written against a bug that actually occurred against a live Plex server
+- **Repair tool** — `tools/rematch_unmatched.py` re-matches items Plex left as `local://` stubs, which no refresh will ever fix; ships inside the image, dry run by default
+- **164 tests** — every one written against a bug that actually occurred against a live Plex server
 - **Docker-native** — GHCR images, non-root container, healthcheck, CI-built `:dev` and `:latest`
 
 ## Quick Start
@@ -130,7 +132,11 @@ preferences pane, so the bundle's `DefaultPrefs.json` moved to `.env`.
 | `TPDB_OSHASH_ENABLE` | `oshash_matching_enable` | `false` | Leave off — Plex's own hash makes TPDB 422 the whole call |
 | `TPDB_CUSTOM_TITLE_ENABLE` | `custom_title_enable` | `false` | Rewrite item titles |
 | `TPDB_COLLECTIONS_FROM_SITE` | `collections_from_site` | `true` | Also `_PARENTS_`, `_NETWORKS_`, `_TAGS_` |
-| `TPDB_CACHE_TTL` | — | `3600` | Response cache lifetime, seconds; `0` disables |
+| `TPDB_CACHE_TTL` | — | `3600` | Record cache lifetime, seconds; `0` disables every tier |
+| `TPDB_SEARCH_CACHE_TTL` | — | `600` | Search results — one key per file, so short |
+| `TPDB_SITE_CACHE_TTL` | — | `604800` | Site/parent/network records — the reusable ones |
+| `TPDB_NEGATIVE_CACHE_TTL` | — | `300` | How long a known-absent record is remembered |
+| `TPDB_MIN_QUERY_LENGTH` | — | `2` | Shortest query worth sending upstream |
 | `TPDB_LOG_LEVEL` | `logging_level` | `INFO` | `DEBUG` logs the hints Plex sends |
 
 **[Full configuration reference →](https://github.com/o51r15/ThePornDB-Provider/wiki/Configuration)** — all 38 variables,
@@ -154,6 +160,46 @@ filename alone and has none of this constraint, which is why it's the drop-in
 replacement for the old Scenes bundle.
 
 **[TV provider and renaming guide →](https://github.com/o51r15/ThePornDB-Provider/wiki/TV-Provider-and-Renaming)**
+
+## Upgrading to 2.0.0
+
+No configuration changes are required, and no identifiers changed — existing
+libraries keep working.
+
+One behaviour change is worth knowing about. When ThePornDB cannot be reached
+or rejects a request, the provider now answers **503** instead of an empty
+container. That is the point of the release: an empty container is read by
+Plex as "this file matches nothing" and recorded permanently, so an outage
+used to cost you part of your library. A 503 is retried.
+
+An empty result for a filename ThePornDB genuinely cannot parse is still an
+honest empty `200`.
+
+If you were running an earlier version, you may already have items stuck as
+unmatched placeholders. Upgrading stops new ones; it clears none. See below.
+
+## Recovering unmatched items
+
+A metadata refresh **never re-matches**. Items Plex stored as `local://`
+stubs stay that way until something re-runs matching, so a library damaged by
+the old behaviour does not heal on its own.
+
+`tools/rematch_unmatched.py` does it in bulk. It ships inside the image:
+
+```bash
+docker exec tpdb-provider python3 tools/rematch_unmatched.py \
+    --plex http://your-plex:32400 --token <your-token>
+```
+
+That lists what it would change and changes nothing. Add `--apply` once the
+list looks right.
+
+It applies a match only when the best candidate clearly beats the runner-up,
+and lists the rest for you to settle with Fix Match — binding a file to the
+wrong scene looks finished and never gets looked at again, where a stub is
+obvious.
+
+**[Full guide →](https://github.com/o51r15/ThePornDB-Provider/wiki/Repairing-Unmatched-Items)**
 
 ## Endpoints
 
@@ -183,29 +229,33 @@ recorded from the failure it caused.
 |---|---|---|
 | `ghcr.io/o51r15/tpdb-provider:dev` | Every push to `main` | Yes — latest commit |
 | `ghcr.io/o51r15/tpdb-provider:latest` | Tagged releases only | Yes — newest release |
-| `ghcr.io/o51r15/tpdb-provider:1.0` | Tagged releases | Yes — newest 1.0.x |
-| `ghcr.io/o51r15/tpdb-provider:1.0.0` | The release itself | No — pin to this |
+| `ghcr.io/o51r15/tpdb-provider:2.0` | Tagged releases | Yes — newest 2.0.x |
+| `ghcr.io/o51r15/tpdb-provider:2.0.0` | The release itself | No — pin to this |
+
+Images are built for **linux/amd64 and linux/arm64**.
 
 Note the image tags carry **no `v` prefix** even though the git tags do:
-`git tag v1.0.0` produces `:1.0.0`. Pin to the exact version in production;
+`git tag v2.0.0` produces `:2.0.0`. Pin to the exact version in production;
 `:dev` is the development stream and will break.
-
-Cut a release with `git tag -a v1.0.0 -m v1.0.0 && git push fork v1.0.0`.
 
 ## Tests
 
 ```bash
-python3 tests/test_provider.py     # 22
-python3 tests/test_tv.py           # 30
+python3 tests/test_provider.py     # 84
+python3 tests/test_tv.py           # 62
+python3 tests/test_rematch.py      # 18
 ```
 
-Upstream is stubbed, so no token is needed. They cover the manifest shape, every match path, pagination via both query params and headers, the nested-container shapes, episode index derivation, hint-key resolution and hash handling.
+Upstream is stubbed, so no token is needed. They cover the manifest shape, every match path, pagination via both query params and headers, the nested-container shapes, episode index derivation, hint-key resolution, hash handling, upstream-failure classification and cache tier isolation.
+
+Every test here was written against a bug that actually occurred against a live Plex server. That is the bar for new ones — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
 - **[Configuration](https://github.com/o51r15/ThePornDB-Provider/wiki/Configuration)** — every environment variable, with the bundle preference it replaces
 - **[Endpoints](https://github.com/o51r15/ThePornDB-Provider/wiki/Endpoints)** — the HTTP surface each provider path exposes
 - **[TV Provider and Renaming](https://github.com/o51r15/ThePornDB-Provider/wiki/TV-Provider-and-Renaming)** — why `/tv` needs renamed files, and the bulk renamer
+- **[Repairing Unmatched Items](https://github.com/o51r15/ThePornDB-Provider/wiki/Repairing-Unmatched-Items)** — the bulk re-match tool, for libraries left full of placeholders
 - **[Plex Provider API Notes](https://github.com/o51r15/ThePornDB-Provider/wiki/Plex-Provider-API-Notes)** — undocumented behaviour, each recorded from a real failure
 - **[Troubleshooting](https://github.com/o51r15/ThePornDB-Provider/wiki/Troubleshooting)** — start here when nothing matches
 
@@ -225,6 +275,10 @@ Python 3.9+ (`python:3.12-slim` in the image), Flask blueprints, gunicorn, `requ
 - [Plex Metadata Providers API](https://developer.plex.tv/pms/) — the spec this implements
 - [ThePornDB](https://theporndb.net/) — the metadata source
 - [Issues](https://github.com/o51r15/ThePornDB-Provider/issues) — bugs and feature requests
+
+## Contributing
+
+Bug reports and corrections to the API notes are the most useful thing you can send. [CONTRIBUTING.md](CONTRIBUTING.md) covers what to include in an issue, how to run the tests, and the constraints worth knowing before changing behaviour — chiefly that an upstream failure must never become an empty `200`. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies to the project's spaces.
 
 ## License
 

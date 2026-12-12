@@ -240,7 +240,12 @@ def scene_to_episode(scene, site=None):
     poster = mapping._image_url(scene, 'posters', 'large', 'medium', 'small')
     if poster:
         item['thumb'] = poster
-        images.append({'type': 'coverPoster', 'url': poster, 'alt': item['title']})
+        # `snapshot`, not `coverPoster`: for a type-4 item Plex treats this
+        # as the episode still and lists it under Edit > Poster, where a
+        # coverPoster entry on an episode is not offered. A scene's poster
+        # IS its still, so the same URL is the right picture - it was just
+        # being announced as the wrong kind of picture.
+        images.append({'type': 'snapshot', 'url': poster, 'alt': item['title']})
     art = mapping._image_url(scene, 'background', 'full', 'large')
     if art:
         item['art'] = art
@@ -602,10 +607,10 @@ def children(rating_key):
     if kind == 'season':
         site = tpdb.get_site(ident)
         if not site:
-            # get_json returns None for a timeout or a 5xx exactly as for a
-            # 404, so without this an upstream blip came back as HTTP 200
-            # with an empty container - which Plex takes as authoritative
-            # and stops, instead of retrying as it would on an error.
+            # None now means 404 from upstream and nothing else - a timeout
+            # or a 5xx raises UpstreamUnavailable and becomes a 503. This
+            # 404 still matters: an empty container would tell Plex the
+            # season exists and is empty, which it takes as authoritative.
             return jsonify({'error': 'not found'}), 404
         episodes, total = _episode_page(site, ident, start, size, year)
         return container(episodes, offset=start, total=total)
@@ -622,6 +627,40 @@ def children(rating_key):
 def extras(rating_key):
     # Plex asks every show for extras; an empty container beats a 404.
     return container([], total=0)
+
+
+@bp.route('/library/metadata/<rating_key>/images', methods=['GET'])
+def images(rating_key):
+    """Artwork for a show, season or episode.
+
+    Not in the manifest's feature list and not documented anywhere, but
+    Plex asks for it regardless and retries a 404 hard - eight times per
+    show in the logs that made TheTVDB-Provider add this route. The three
+    movie providers have had it since the start; /tv never did.
+    """
+    kind, ident, year = parse_key(rating_key)
+
+    if kind == 'show':
+        site = tpdb.get_site(ident)
+        item = site_to_show(site) if site else None
+    elif kind == 'season':
+        site = tpdb.get_site(ident)
+        item = make_season(site, year, site_id=ident) if site else None
+    elif kind == 'episode':
+        scene = tpdb.get_scene(ident)
+        item = scene_to_episode(scene) if scene else None
+    else:
+        return jsonify({'error': 'unrecognised rating key'}), 404
+
+    if not item:
+        return jsonify({'error': 'not found'}), 404
+
+    art = item.get('Image', [])
+    return jsonify({'MediaContainer': {
+        'identifier': config.tv_identifier,
+        'size': len(art),
+        'Image': art,
+    }})
 
 
 @bp.route('/library/metadata/<rating_key>/grandchildren', methods=['GET'])
