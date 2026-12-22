@@ -153,6 +153,9 @@ class Config(object):
                           'tv.plex.agents.custom.theporndb.jav')
     jav_title = _str('TPDB_JAV_TITLE', 'ThePornDB JAV')
     jav_enable = _bool('TPDB_JAV_ENABLE', False)
+    # Answer nothing, without asking ThePornDB, for a name with no code in
+    # it: for a client that sends every adult title here, JAV or not.
+    jav_codes_only = _bool('TPDB_JAV_CODES_ONLY', False)
 
     # --- tv provider (site = show, year = season, scene = episode) ---
     tv_identifier = _str('TPDB_TV_IDENTIFIER', 'tv.plex.agents.custom.theporndb.tv')

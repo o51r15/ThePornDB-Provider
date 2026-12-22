@@ -41,6 +41,33 @@ def strip_release_junk(text):
     return cleaned or text
 
 
+# A JAV release's code: label, dash, number (MEKO-422, 300MIUM-1100).
+JAV_CODE_RE = re.compile(r'(?<![A-Za-z0-9])(\d{0,3}[A-Za-z]{2,6})[-_](\d{2,5})(?![0-9pP])')
+JAV_ID_RE = re.compile(r'^(\d*[a-z]+)-(\d+)(-\d+)?$')
+NOT_JAV_LABELS = {'part', 'pt', 'vol', 'volume', 'scene', 'ep', 'episode', 'season', 'cd', 'disc',
+                  'dvd', 'web', 'mp', 'xxx', 'no', 'top', 'age', 'covid'}
+
+
+def jav_code(text):
+    """The first release code in a name, as (label, number), or None. What
+    surrounds it (-C, -U, -AI, a translated title) is not part of it."""
+    for m in JAV_CODE_RE.finditer(text_of(text)):
+        if m.group(1).lower() not in NOT_JAV_LABELS:
+            return m.group(1).lower(), int(m.group(2))
+    return None
+
+
+def jav_rows(rows, code):
+    """The rows that are the release with this code, the plain id first.
+    A search for a code also returns every near one, ranked as if it fit."""
+    out = []
+    for row in rows:
+        m = JAV_ID_RE.match(text_of(row.get('external_id')).lower()) if isinstance(row, dict) else None
+        if m and (m.group(1), int(m.group(2))) == code:
+            out.append((bool(m.group(3)), row))
+    return [row for _, row in sorted(out, key=lambda x: x[0])]
+
+
 def text_of(value):
     """Coerce an upstream or hint value to a string.
 

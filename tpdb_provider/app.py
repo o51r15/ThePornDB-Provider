@@ -103,9 +103,12 @@ def make_provider(name, identifier, title, kind):
         if not query:
             return box([])
 
-        results = tpdb.search_scenes(
-            query, kind=kind,
-            oshash=mapping.hint(hints, mapping.HASH_KEYS))
+        if kind == 'jav':
+            results = tpdb.search_jav(query, everything=bool(hints.get('manual')))
+        else:
+            results = tpdb.search_scenes(
+                query, kind=kind,
+                oshash=mapping.hint(hints, mapping.HASH_KEYS))
         start, size = paging()
 
         items = [mapping.to_match(scene, query, idx, identifier)

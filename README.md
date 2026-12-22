@@ -93,7 +93,7 @@ One container, four paths. Register the ones you need as separate providers in P
 |---|---|---|---|---|
 | `/scenes` | Movie | One scene per item, grouped by site, parent and network collections | Anything, matched on filename | On |
 | `/movies` | Movie | One release per item, for full-length titles rather than site scenes | Anything, matched on filename | On |
-| `/jav` | Movie | The same, against ThePornDB's JAV collection | Anything, matched on filename | Off. Set `TPDB_JAV_ENABLE=true` |
+| `/jav` | Movie | The same, against ThePornDB's JAV collection | The release code (`MEKO-422`); without one, the name as text | Off. Set `TPDB_JAV_ENABLE=true` |
 | `/tv` | TV Shows | Site is the show, release year the season, scene the episode | Must carry `S<year>E<MMDD>` | On, but needs a rename pass |
 
 ## Plex setup
@@ -118,6 +118,7 @@ Everything is an environment variable. Plex has no settings page for providers, 
 | `TPDB_API_KEY` | `personal_api_key` | | **Required.** The token from your theporndb.net account settings |
 | `TPDB_MOVIES_ENABLE` | | `true` | Serve `/movies` |
 | `TPDB_JAV_ENABLE` | | `false` | Serve `/jav` |
+| `TPDB_JAV_CODES_ONLY` | | `false` | On `/jav`, answer nothing for a name with no release code, without asking ThePornDB |
 | `TPDB_MATCH_BY_FILENAME` | `match_by_filepath_enable` | `true` | Search by the filename rather than Plex's cleaned-up title |
 | `TPDB_CLEANUP_ENABLE` | `filepath_cleanup_enable` | `false` | Apply the cleanup regexes before searching |
 | `TPDB_OSHASH_ENABLE` | `oshash_matching_enable` | `false` | Leave it off. Plex's own hash makes ThePornDB reject the whole call with a 422 |

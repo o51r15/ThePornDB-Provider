@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
-from . import cache_core, pacing
+from . import cache_core, mapping, pacing
 from .config import config
 
 log = logging.getLogger(__name__)
@@ -332,6 +332,19 @@ def search_scenes(query, oshash=None, kind='scenes'):
                      query, trimmed)
             return rows
     return []
+
+
+def search_jav(query, everything=False):
+    """The JAV release a name's code belongs to: one request, for the code
+    alone, and only the row that carries it. `everything` (a Fix Match) keeps
+    the near ones after it. A name with no code is searched as text, unless
+    TPDB_JAV_CODES_ONLY says not to."""
+    code = mapping.jav_code(query)
+    if code is None:
+        return [] if config.jav_codes_only else search_scenes(query, kind='jav')
+    rows = _search_once('%s-%03d' % (code[0].upper(), code[1]), None, 'jav')
+    exact = mapping.jav_rows(rows, code)
+    return exact + [r for r in rows if r not in exact] if everything else exact
 
 
 def get_scene(scene_id, add_to_collection=False, kind='scenes'):
