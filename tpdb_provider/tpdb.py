@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
-from . import cache_core
+from . import cache_core, pacing
 from .config import config
 
 log = logging.getLogger(__name__)
@@ -33,7 +33,45 @@ class UpstreamUnavailable(Exception):
     """
 
 
+class UpstreamBusy(UpstreamUnavailable):
+    """Not asked: ThePornDB's rate limit leaves no room soon enough. Also a
+    503, with a short Retry-After, since the wait is known to be short."""
+
+
 _local = threading.local()
+
+_pacer = pacing.Pacer(config.rate_requests, config.rate_seconds)
+# How long to hold off after a 429 that does not say.
+HOLD_SECONDS = 10
+HOLD_MAX = 60
+
+
+def start_request():
+    """A new incoming request: its waiting starts from nothing."""
+    _local.waited = 0.0
+
+
+def retry_after():
+    """Seconds after which a refused lookup is worth sending again."""
+    return max(1, int(_pacer.next_in()) + 1)
+
+
+def _wait_turn(url):
+    waited = getattr(_local, 'waited', 0.0)
+    took = _pacer.take(config.rate_wait - waited)
+    if took is None:
+        _cache.upstream_unavailable += 1
+        log.info('no room under the rate limit for %s; asked to come back', url)
+        raise UpstreamBusy('rate limit')
+    _local.waited = waited + took
+
+
+def _held_for(resp):
+    try:
+        seconds = int(resp.headers.get('Retry-After') or HOLD_SECONDS)
+    except (TypeError, ValueError, AttributeError):
+        seconds = HOLD_SECONDS
+    return max(1, min(seconds, HOLD_MAX))
 
 # Tiered cache. See cache_core for why a scene library cannot use one flat
 # pool: parse queries are one key per file and would otherwise evict the
@@ -79,6 +117,7 @@ def cache_stats():
     stats['searchTtl'] = config.search_cache_ttl
     stats['siteTtl'] = config.site_cache_ttl
     stats['negativeTtl'] = config.negative_cache_ttl
+    stats['pacing'] = _pacer.stats()
     return stats
 
 
@@ -148,6 +187,7 @@ def _fetch_json(url, params, cache_key, ttl, tier):
     delay = 1.0
     last_error = None
     for attempt in range(1, config.retries + 1):
+        _wait_turn(url)
         try:
             resp = _get_session().get(url, params=params,
                                       headers=_headers(),
@@ -174,8 +214,19 @@ def _fetch_json(url, params, cache_key, ttl, tier):
                 if ttl > 0:
                     _cache.put(cache_key, body, tier)
                 return body
+            if resp.status_code == 429 and config.rate_requests > 0:
+                # Refused for asking too fast, by someone else on this
+                # address perhaps. Hold every request back, then ask again
+                # if this lookup still has the time; _wait_turn says if not.
+                hold = _held_for(resp)
+                _pacer.hold(hold)
+                last_error = 'HTTP 429'
+                _cache.upstream_errors += 1
+                log.warning('upstream 429 (attempt %d/%d) %s; holding %ds',
+                            attempt, config.retries, url, hold)
+                continue
             # Every other 4xx is a problem with OUR request - a bad
-            # parameter, a rejected key, a rate limit - and is not evidence
+            # parameter, a rejected key - and is not evidence
             # that this file matches nothing. Answering it with an empty
             # container is how the oshash bug destroyed 4222 of 4223
             # lookups: TPDB replied 422 "The hash must be valid hash." to

@@ -124,6 +124,9 @@ Everything is an environment variable. Plex has no settings page for providers, 
 | `TPDB_CUSTOM_TITLE_ENABLE` | `custom_title_enable` | `false` | Rewrite item titles |
 | `TPDB_COLLECTIONS_FROM_SITE` | `collections_from_site` | `true` | A collection per site. `TPDB_COLLECTIONS_FROM_PARENTS` and `_NETWORKS` (both `true`) and `_TAGS` (`false`) do the same for the others |
 | `TPDB_CACHE_TTL` | | `3600` | How long records are cached, in seconds. `0` turns off every tier |
+| `TPDB_RATE_REQUESTS` | | `18` | Most requests to ThePornDB in `TPDB_RATE_SECONDS`. It refuses more than about 20 in 10 seconds. `0` turns the limit off |
+| `TPDB_RATE_SECONDS` | | `10` | The length of that window |
+| `TPDB_RATE_WAIT` | | `12` | The longest one lookup waits for its turn, in seconds. Past that it gets a 503 with a short `Retry-After` |
 | `TPDB_SEARCH_CACHE_TTL` | | `600` | Search results. One per file and rarely reused, so kept short |
 | `TPDB_SITE_CACHE_TTL` | | `604800` | Site, parent and network records, which every scene reuses |
 | `TPDB_NEGATIVE_CACHE_TTL` | | `300` | How long a record ThePornDB doesn't have is remembered |

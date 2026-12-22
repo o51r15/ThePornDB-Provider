@@ -54,6 +54,13 @@ class Config(object):
     api_key = _str('TPDB_API_KEY')
     timeout = _int('TPDB_TIMEOUT', 30)
     retries = _int('TPDB_RETRIES', 3)
+    # ThePornDB refuses more than about 20 requests in 10 seconds (pacing.py).
+    # 0 requests turns the pacing off. The wait is the most one lookup spends
+    # waiting for its turn, all its requests together; keep it under what the
+    # client allows an answer (metamirror and bitmagnet: 20 seconds).
+    rate_requests = _int('TPDB_RATE_REQUESTS', 18)
+    rate_seconds = _int('TPDB_RATE_SECONDS', 10)
+    rate_wait = _int('TPDB_RATE_WAIT', 12)
     # Record lookups (/scenes/{id} and friends). Also the general default.
     cache_ttl = _int('TPDB_CACHE_TTL', 3600)
     # Search results. Short on purpose: on a scene library a parse query

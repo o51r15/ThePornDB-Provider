@@ -205,6 +205,18 @@ def create_app():
             'cache': tpdb.cache_stats(),
         })
 
+    @app.before_request
+    def start_waiting():
+        tpdb.start_request()
+
+    @app.errorhandler(tpdb.UpstreamBusy)
+    def upstream_busy(err):
+        """Held back by the rate limit: the same 503, worth asking again soon."""
+        return jsonify({
+            'error': 'busy',
+            'detail': "ThePornDB's rate limit is used up; try again shortly",
+        }), 503, {'Retry-After': str(tpdb.retry_after())}
+
     @app.errorhandler(tpdb.UpstreamUnavailable)
     def upstream_down(err):
         """ThePornDB did not answer - say so, loudly.

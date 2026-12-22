@@ -32,6 +32,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 # those too.
 #
 # Plex's concurrency during a scan is I/O-bound waiting on ThePornDB, which
-# threads cover, so there is nothing a second worker buys back.
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", \
+# threads cover, so there is nothing a second worker buys back. 24 of them,
+# because a lookup waiting its turn under the rate limit (pacing.py) holds one.
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "24", \
      "--access-logfile", "-", "wsgi:app"]
