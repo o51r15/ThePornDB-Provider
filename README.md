@@ -222,6 +222,10 @@ Outside this repo: Plex's [metadata providers API](https://developer.plex.tv/pms
 - **Docker**, or **Python 3.9+** to run from source
 - Plex has to be able to reach the service over the network
 
+## Related projects
+
+More tools for Plex, Sonarr, Radarr and home servers are on [projects.sickbot.org](https://projects.sickbot.org/).
+
 ## Contributing
 
 Bug reports are the most useful thing you can send, and so are corrections to the API notes. [CONTRIBUTING.md](CONTRIBUTING.md) covers what to put in an issue, how to run the tests, and the rules worth knowing before changing behaviour, mainly that an upstream failure must never become an empty `200`. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies here.
