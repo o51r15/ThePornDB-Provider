@@ -19,6 +19,7 @@ jobs:
       - run: python tests/test_provider.py
       - run: python tests/test_tv.py
       - run: python tests/test_rematch.py
+      - run: python tests/test_pacing.py
 
   image:
     needs: test
