@@ -46,7 +46,8 @@ class MatchTests(unittest.TestCase):
     def match(self, **hints):
         r = self.c.post('/jav/library/metadata/matches', json=dict({'type': 1}, **hints))
         self.assertEqual(r.status_code, 200)
-        return [m['ratingKey'] for m in r.get_json()['MediaContainer'].get('Metadata') or []]
+        self.found = r.get_json()['MediaContainer'].get('Metadata') or []
+        return [m['ratingKey'] for m in self.found]
 
     def test_the_code_alone_is_searched(self):
         self.assertEqual(self.match(title='HMN-876-AI uncensored'), ['2'])
@@ -58,6 +59,7 @@ class MatchTests(unittest.TestCase):
 
     def test_fix_match_offers_the_near_ones_too(self):
         self.assertEqual(self.match(title='HMN-876', manual=1), ['2', '1'])
+        self.assertEqual([m.get('matchedTitle') for m in self.found], ['HMN-876', None])
 
     def test_a_name_without_a_code(self):
         self.assertEqual(self.match(title='Some Title'), ['1', '2'])

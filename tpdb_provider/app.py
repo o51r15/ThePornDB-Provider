@@ -113,6 +113,13 @@ def make_provider(name, identifier, title, kind):
 
         items = [mapping.to_match(scene, query, idx, identifier)
                  for idx, scene in enumerate(results) if isinstance(scene, dict)]
+        if kind == 'jav':
+            # The title won't be in a name that is only a code, so say what matched.
+            code = mapping.jav_code(query)
+            exact = {mapping.safe_rating_key(r.get('id')) for r in mapping.jav_rows(results, code)} if code else ()
+            for item in items:
+                if item.get('ratingKey') in exact:
+                    item['matchedTitle'] = '%s-%03d' % (code[0].upper(), code[1])
         # a record with no usable id yields no usable key, guid or link
         items = [i for i in items if i.get('ratingKey')]
         items.sort(key=lambda i: i.get('score', 0), reverse=True)
