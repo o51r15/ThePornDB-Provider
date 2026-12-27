@@ -55,7 +55,7 @@ class ProviderTest(unittest.TestCase):
     def test_matches_by_title(self):
         with mock.patch.object(tpdb, 'search_scenes', return_value=SEARCH) as m:
             r = self.app.post('/scenes/library/metadata/matches',
-                              json={'type': 1, 'title': 'Result 1', 'year': 2023})
+                              json={'type': 1, 'title': 'Result 1', 'year': 2023, 'manual': 1})
         self.assertEqual(r.status_code, 200)
         mc = r.get_json()['MediaContainer']
         self.assertEqual(mc['size'], 5)
@@ -333,7 +333,7 @@ class MalformedUpstreamTests(unittest.TestCase):
         ]
         with mock.patch.object(tpdb, 'search_scenes', return_value=results):
             resp = self.app.post('/scenes/library/metadata/matches',
-                                 json={'type': 1, 'title': 'Good'})
+                                 json={'type': 1, 'title': 'Good', 'manual': 1})
         self.assertEqual(resp.status_code, 200)
         keys = [m['ratingKey']
                 for m in resp.get_json()['MediaContainer']['Metadata']]
@@ -370,7 +370,7 @@ class MatchPagingTests(unittest.TestCase):
             resp = self.app.post(
                 '/scenes/library/metadata/matches'
                 '?X-Plex-Container-Start=%d&X-Plex-Container-Size=%d' % (start, size),
-                json={'type': 1, 'title': 'Scene'})
+                json={'type': 1, 'title': 'Scene', 'manual': 1})
         return resp.get_json()['MediaContainer']
 
     def test_later_pages_are_not_empty(self):
@@ -502,7 +502,7 @@ class SweepTests(unittest.TestCase):
         results = [{'title': 'No Id'}, {'id': 'good', 'title': 'Good'}]
         with mock.patch.object(tpdb, 'search_scenes', return_value=results):
             body = self.app.post('/scenes/library/metadata/matches',
-                                 json={'type': 1, 'title': 'x'}).get_json()
+                                 json={'type': 1, 'title': 'x', 'manual': 1}).get_json()
         keys = [m['ratingKey'] for m in body['MediaContainer']['Metadata']]
         self.assertEqual(keys, ['good'])
 
@@ -564,7 +564,7 @@ class SweepTests(unittest.TestCase):
         with mock.patch.object(tpdb, 'search_scenes', return_value=results):
             body = self.app.post(
                 '/scenes/library/metadata/matches?X-Plex-Container-Size=0',
-                json={'type': 1, 'title': 'S'}).get_json()['MediaContainer']
+                json={'type': 1, 'title': 'S', 'manual': 1}).get_json()['MediaContainer']
         self.assertEqual(body['size'], 0)
         self.assertEqual(body['totalSize'], 10)
 
@@ -715,6 +715,8 @@ class UpstreamClassificationTests(unittest.TestCase):
 
     def setUp(self):
         self.app = create_app().test_client()
+        tpdb.cache_clear()
+        self.addCleanup(tpdb.cache_clear)
         self.sleep = mock.patch.object(tpdb.time, 'sleep')
         self.sleep.start()
 

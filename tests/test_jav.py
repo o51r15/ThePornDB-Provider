@@ -62,7 +62,8 @@ class MatchTests(unittest.TestCase):
         self.assertEqual([m.get('matchedTitle') for m in self.found], ['HMN-876', None])
 
     def test_a_name_without_a_code(self):
-        self.assertEqual(self.match(title='Some Title'), ['1', '2'])
+        self.assertEqual(self.match(title='Some Title'), [])
+        self.assertEqual(self.match(title='Some Title', manual=1), ['1', '2'])
         self.asked.clear()
         with mock.patch.object(config, 'jav_codes_only', True):
             self.assertEqual(self.match(title='Some Title'), [])

@@ -1,6 +1,5 @@
 """Translate ThePornDB scene payloads into Plex provider Metadata objects."""
 import logging
-import os
 import re
 import unicodedata
 
@@ -231,6 +230,13 @@ def hint(hints, keys):
     return ''
 
 
+def file_stem(path):
+    '''The file's name without its folders and extension. Plex on Windows
+    sends `Site\\file.mkv`: splitting on '/' alone searched for the folder too.'''
+    base = path.replace('\\', '/').rsplit('/', 1)[-1]
+    return re.sub(r'\.(?=\d*[A-Za-z])[A-Za-z0-9]{2,4}$', '', base)
+
+
 def build_query(hints):
     """Work out what to search for, from a match request's hints."""
     title = ('%s' % hint(hints, TITLE_KEYS)).strip()
@@ -239,8 +245,7 @@ def build_query(hints):
     if filename and (config.match_by_filename or not title):
         candidate = filename
         if config.strip_path:
-            candidate = os.path.basename(candidate)
-            candidate = candidate.rsplit('.', 1)[0]
+            candidate = file_stem(candidate)
         candidate = cleanup_title(candidate)
         candidate = strip_release_junk(candidate)
         if candidate:
@@ -424,6 +429,13 @@ def score_for(scene, query, index, title, site_name, date):
                                ' '.join(formatted.split()).lower())
         return max(0, 100 - distance)
     return max(0, 100 - index)
+
+
+def by_custom_score(scenes, query):
+    """Search results in TPDB_CUSTOM_SCORE's order, best first."""
+    return sorted(scenes, key=lambda s: -score_for(
+        s, query, 0, text_of(s.get('title') or s.get('name')),
+        text_of(_site_of(s).get('name')), date_of(s)))
 
 
 def to_metadata(scene, identifier=None):

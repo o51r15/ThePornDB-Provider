@@ -40,6 +40,26 @@ class UpstreamBusy(UpstreamUnavailable):
 
 _local = threading.local()
 
+# After ThePornDB couldn't be reached, nothing is asked for this long. Every
+# lookup used to sit out its own timeouts, three of 30 seconds and the pauses
+# between, past the 90 seconds Plex waits; now the rest are told at once.
+DOWN_SECONDS = 30
+_health = {'down_until': 0.0, 'answered': 0.0}
+
+
+def down_for():
+    """Seconds until ThePornDB is tried again, or 0 when it isn't paused."""
+    left = _health['down_until'] - time.monotonic()
+    return int(left) + 1 if left > 0 else 0
+
+
+def _refuse_if_down(url):
+    if down_for():
+        _cache.upstream_unavailable += 1
+        log.info('ThePornDB is not answering; not asking for %s', url)
+        raise UpstreamUnavailable('paused after an outage')
+
+
 _pacer = pacing.Pacer(config.rate_requests, config.rate_seconds)
 # How long to hold off after a 429 that does not say.
 HOLD_SECONDS = 10
@@ -118,11 +138,13 @@ def cache_stats():
     stats['siteTtl'] = config.site_cache_ttl
     stats['negativeTtl'] = config.negative_cache_ttl
     stats['pacing'] = _pacer.stats()
+    stats['pausedFor'] = down_for()
     return stats
 
 
 def cache_clear():
     _cache.clear()
+    _health.update(down_until=0.0, answered=0.0)
 
 
 def _get_session():
@@ -186,7 +208,9 @@ def _fetch_json(url, params, cache_key, ttl, tier):
     _cache.upstream_calls += 1
     delay = 1.0
     last_error = None
+    began = time.monotonic()
     for attempt in range(1, config.retries + 1):
+        _refuse_if_down(url)
         _wait_turn(url)
         try:
             resp = _get_session().get(url, params=params,
@@ -197,7 +221,14 @@ def _fetch_json(url, params, cache_key, ttl, tier):
             _cache.upstream_errors += 1
             log.warning('request failed (attempt %d/%d) %s: %s',
                         attempt, config.retries, url, exc)
+            if isinstance(exc, requests.Timeout):
+                # It had its full time already; two more of those is past
+                # what Plex waits for an answer.
+                break
         else:
+            if resp.status_code < 500:
+                _health['answered'] = time.monotonic()
+                _health['down_until'] = 0.0
             if resp.status_code == 404:
                 # The one status that genuinely means "no such record".
                 # Remembered, in its own budget, so Plex's repeat lookups
@@ -245,6 +276,9 @@ def _fetch_json(url, params, cache_key, ttl, tier):
             time.sleep(delay)
             delay *= 2
 
+    # One request that failed while others were answered is not an outage.
+    if last_error != 'HTTP 429' and _health['answered'] < began:
+        _health['down_until'] = time.monotonic() + DOWN_SECONDS
     _unavailable('giving up on %s: %s' % (url, last_error))
 
 

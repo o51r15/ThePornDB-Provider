@@ -4,11 +4,12 @@ Implements the provider contract documented at
 https://developer.plex.tv/pms/  (API Info -> Metadata Providers).
 """
 import logging
+import re
 
 from flask import Blueprint, Flask, jsonify, request
 
-from .config import config
-from . import mapping, selftest, tpdb, tv
+from .config import config, truthy
+from . import mapping, matching, selftest, tpdb, tv
 
 log = logging.getLogger(__name__)
 
@@ -76,63 +77,93 @@ def make_provider(name, identifier, title, kind):
 
     @bp.route('/library/metadata/matches', methods=['POST'])
     def matches():
-        hints = request.get_json(silent=True) or {}
-        if not hints:
-            hints = request.form.to_dict() or request.args.to_dict()
+        hints = matching.request_hints()
 
         log.debug('match hints: %s', hints)
 
         if hints.get('type') and str(hints['type']) != str(MOVIE):
             return box([])
+        manual = truthy(hints.get('manual'))
 
-        # An explicit guid, or a TPDB id embedded in the title/filename, is exact.
-        scene_id = mapping.own_guid_id(hints, identifier) or None
-        if not scene_id:
-            scene_id = (mapping.extract_id(mapping.hint(hints, mapping.TITLE_KEYS))
-                        or mapping.extract_id(mapping.hint(hints, mapping.FILE_KEYS)))
-
+        # An id written in the title or filename was put there on purpose.
+        scene_id = (mapping.extract_id(mapping.hint(hints, mapping.TITLE_KEYS))
+                    or mapping.extract_id(mapping.hint(hints, mapping.FILE_KEYS)))
         if scene_id:
             scene = tpdb.get_scene(scene_id, kind=kind)
             if not scene:
                 return box([])
-            item = mapping.to_match(scene, '', 0, identifier)
-            item['score'] = 100
-            return box([item])
+            return box([dict(mapping.to_match(scene, '', 0, identifier),
+                             score=100)])
 
+        # An id in a GUID is only what the item was matched to before. Plex
+        # keeps it after Unmatch and sends it with every new match, so a
+        # wrong match came straight back at 100.
+        held = None
+        own = mapping.own_guid_id(hints, identifier)
+        if own:
+            scene = tpdb.get_scene(own, kind=kind)
+            fits = matching.fits(scene, hints) if scene else False
+            if fits and not manual:
+                return box([dict(mapping.to_match(scene, '', 0, identifier),
+                                 score=100)])
+            if scene and fits is not False:
+                held = dict(mapping.to_match(scene, '', 0, identifier),
+                            score=100 if fits else matching.GUESS_TOP)
+            elif scene:
+                log.info('[%s] %s, the id on the item, does not fit %r; '
+                         'not using it', name, own,
+                         mapping.hint(hints, mapping.TITLE_KEYS))
+
+        items = find(hints, manual)
+        if held:
+            rest = [i for i in items if i['ratingKey'] != held['ratingKey']]
+            if manual:
+                items = rest + [held]
+                items.sort(key=lambda i: i['score'], reverse=True)
+            elif not matching.for_request(rest, hints):
+                # The name doesn't say, and nothing fits better: a scene
+                # picked by hand for an oddly named file stays picked.
+                items = [dict(held, score=100)]
+
+        items = matching.for_request(items, hints)
+        # Cut to the automatic-match cap BEFORE paging, and report the true
+        # size of what is on offer; the other way round, every page after
+        # the first came back empty.
+        start, size = paging()
+        return box(items[start:start + size], offset=start, total=len(items))
+
+    def find(hints, manual):
+        """Search results as match items, scored, best first."""
         query = mapping.build_query(hints)
         if not query:
-            return box([])
-
+            return []
+        code = mapping.jav_code(query) if kind == 'jav' else None
         if kind == 'jav':
-            results = tpdb.search_jav(query, everything=bool(hints.get('manual')))
+            results = tpdb.search_jav(query, everything=manual)
         else:
             results = tpdb.search_scenes(
                 query, kind=kind,
                 oshash=mapping.hint(hints, mapping.HASH_KEYS))
-        start, size = paging()
-
-        items = [mapping.to_match(scene, query, idx, identifier)
-                 for idx, scene in enumerate(results) if isinstance(scene, dict)]
-        if kind == 'jav':
-            # The title won't be in a name that is only a code, so say what matched.
-            code = mapping.jav_code(query)
-            exact = {mapping.safe_rating_key(r.get('id')) for r in mapping.jav_rows(results, code)} if code else ()
-            for item in items:
-                if item.get('ratingKey') in exact:
-                    item['matchedTitle'] = '%s-%03d' % (code[0].upper(), code[1])
-        # a record with no usable id yields no usable key, guid or link
-        items = [i for i in items if i.get('ratingKey')]
-        items.sort(key=lambda i: i.get('score', 0), reverse=True)
-
-        # Truncate to the automatic-match cap BEFORE paging, and report the
-        # true size of what is on offer. The old order truncated to the page
-        # size and then sliced [start:start+size], so every page after the
-        # first came back empty while totalSize reported the truncated count -
-        # Plex was told there were 5 matches when there were 50.
-        if not hints.get('manual'):
-            items = items[:config.max_results]
-        total = len(items)
-        return box(items[start:start + size], offset=start, total=total)
+        results = [r for r in results if isinstance(r, dict)]
+        if code:
+            exact = mapping.jav_rows(results, code)
+            judged = [(r, r in exact) for r in results]
+        else:
+            if config.score_method == 'custom':
+                results = mapping.by_custom_score(results, query)
+            judged = matching.judge(results, hints)
+        items = []
+        for (scene, sure), score in zip(judged, matching.scores(judged)):
+            item = mapping.to_match(scene, query, 0, identifier)
+            item['score'] = score
+            if code and sure:
+                # The title won't be in a name that is only a code, so say
+                # what matched.
+                item['matchedTitle'] = '%s-%03d' % (code[0].upper(), code[1])
+            # a record with no usable id yields no usable key, guid or link
+            if item.get('ratingKey'):
+                items.append(item)
+        return items
 
     @bp.route('/library/metadata/<rating_key>', methods=['GET'])
     def metadata(rating_key):
@@ -173,6 +204,33 @@ def make_provider(name, identifier, title, kind):
         return box([], total=0)
 
     return bp
+
+
+IDENTIFIER_RE = re.compile(r'^tv\.plex\.agents\.custom\.[A-Za-z0-9.]+$')
+
+
+def identifier_problems():
+    """What's wrong with the identifiers, as log lines; [] when nothing.
+
+    Plex takes a provider with a malformed identifier without complaint and
+    then fails every match, which is hard to trace back to the setting.
+    """
+    names = [('TPDB_IDENTIFIER', config.identifier)]
+    if config.movies_enable:
+        names.append(('TPDB_MOVIES_IDENTIFIER', config.movies_identifier))
+    if config.jav_enable:
+        names.append(('TPDB_JAV_IDENTIFIER', config.jav_identifier))
+    names.append(('TPDB_TV_IDENTIFIER', config.tv_identifier))
+    out, first = [], {}
+    for setting, value in names:
+        if not IDENTIFIER_RE.match(value or ''):
+            out.append('%s=%r: Plex needs tv.plex.agents.custom. followed by '
+                       'letters, numbers and dots only' % (setting, value))
+        if value in first:
+            out.append('%s and %s are the same; each provider needs its own'
+                       % (first[value], setting))
+        first.setdefault(value, setting)
+    return out
 
 
 def create_app():
@@ -239,7 +297,7 @@ def create_app():
         return jsonify({
             'error': 'upstream unavailable',
             'detail': 'ThePornDB did not answer; try again',
-        }), 503, {'Retry-After': '300'}
+        }), 503, {'Retry-After': str(tpdb.down_for() or 300)}
 
     @app.errorhandler(400)
     def bad_request(err):
@@ -252,5 +310,7 @@ def create_app():
 
     if not config.api_key:
         log.warning('TPDB_API_KEY is not set - upstream requests will fail')
+    for problem in identifier_problems():
+        log.error(problem)
 
     return app

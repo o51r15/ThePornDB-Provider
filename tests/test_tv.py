@@ -401,7 +401,7 @@ class TVMatchPagingTests(unittest.TestCase):
             resp = self.app.post(
                 '/tv/library/metadata/matches'
                 '?X-Plex-Container-Start=%d&X-Plex-Container-Size=%d' % (start, size),
-                json={'type': 2, 'title': 'Site'})
+                json={'type': 2, 'title': 'Site', 'manual': 1})
         return resp.get_json()['MediaContainer']
 
     def test_show_match_page_two_is_not_empty(self):
@@ -409,7 +409,7 @@ class TVMatchPagingTests(unittest.TestCase):
         self.assertEqual(self._page(5, 5)['size'], 5, 'page two came back empty')
 
     def test_show_match_total_is_not_truncated(self):
-        self.assertEqual(self._page(0, 5)['totalSize'], 20)
+        self.assertEqual(self._page(0, 5)['totalSize'], 50)
 
     def test_show_match_pages_do_not_repeat(self):
         seen = []

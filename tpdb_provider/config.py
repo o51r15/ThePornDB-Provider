@@ -102,6 +102,10 @@ class Config(object):
     oshash_enable = _bool('TPDB_OSHASH_ENABLE', False)
     match_by_filename = _bool('TPDB_MATCH_BY_FILENAME', True)
     strip_path = _bool('TPDB_STRIP_PATH', True)
+    # Plex applies the top result of an automatic match whatever its score,
+    # so one is answered only with results that fit the file (matching.py).
+    # Fix Match lists everything either way.
+    sure_only = _bool('TPDB_SURE_MATCHES_ONLY', True)
     cleanup_enable = _bool('TPDB_CLEANUP_ENABLE', False)
     # Comma-separated, inherited from the bundle's pref format. A pattern
     # containing a comma - any {2,} quantifier - is split and dropped with

@@ -9,13 +9,12 @@ Rating keys are prefixed so one metadata endpoint can dispatch on them:
     ep-<sceneUuid>           e.g. ep-c0e5cc64-...
 """
 import logging
-import os
 import re
 
 from flask import Blueprint, jsonify, request
 
 from .config import config, truthy as config_truthy
-from . import mapping, tpdb
+from . import mapping, matching, tpdb
 
 log = logging.getLogger(__name__)
 
@@ -296,21 +295,41 @@ def paging():
     return start, max(0, min(size, config.max_page_size))
 
 
+def _is_named(site, name):
+    """Whether a site goes by this name, spaces and punctuation aside:
+    'BrattySis' is Bratty Sis."""
+    wanted = ''.join(matching.words(name))
+    return bool(wanted) and wanted in (
+        ''.join(matching.words(site.get('name'))),
+        ''.join(matching.words(site.get('short_name'))))
+
+
 def _resolve_site(name):
-    """Best site match for a show title."""
+    """The site a show title names, or None. It used to fall back to the
+    first result, which put a season of some other site on the files."""
     if not name:
         return None
-    sites = tpdb.search_sites(name)
-    if not sites:
-        return None
+    sites = [s for s in tpdb.search_sites(name) if isinstance(s, dict)]
     wanted = ' '.join(name.split()).lower()
     for site in sites:
-        if (site.get('name') or '').lower() == wanted:
+        if mapping.text_of(site.get('name')).lower() == wanted:
             return site
     for site in sites:
-        if (site.get('short_name') or '').lower() == wanted.replace(' ', ''):
+        if _is_named(site, name):
             return site
-    return sites[0]
+    return None if config.sure_only or not sites else sites[0]
+
+
+def _parent_site(hints):
+    """The site of the show Plex says this belongs to, by our own guid.
+    It holds for a show matched by hand, whatever its folder is called."""
+    for key in ('parentGuid', 'grandparentGuid'):
+        found = mapping.own_guid_id({'guid': hints.get(key)},
+                                    config.tv_identifier)
+        kind, ident, _ = parse_key(found) if found else (None, None, None)
+        if kind in ('show', 'season'):
+            return tpdb.get_site(ident)
+    return None
 
 
 def _hint_date(hints):
@@ -374,9 +393,7 @@ def manifest():
 
 @bp.route('/library/metadata/matches', methods=['POST'])
 def matches():
-    hints = request.get_json(silent=True) or {}
-    if not hints:
-        hints = request.form.to_dict() or request.args.to_dict()
+    hints = matching.request_hints()
 
     log.debug('[tv] match hints: %s', hints)
 
@@ -414,29 +431,26 @@ def _match_show(hints):
         if not isinstance(site, dict):
             continue
         item = site_to_show(site)
-        name = (site.get('name') or '').lower()
+        name = mapping.text_of(site.get('name')).lower()
         if name == wanted:
             item['score'] = 100
+        elif _is_named(site, title):
+            item['score'] = max(matching.SURE_FLOOR, 99 - idx)
         else:
-            item['score'] = max(
-                0, 95 - mapping.levenshtein(wanted, name) - idx)
+            item['score'] = max(0, matching.GUESS_TOP - idx
+                                - mapping.levenshtein(wanted, name))
         items.append(item)
 
     items.sort(key=lambda i: i.get('score', 0), reverse=True)
-    # Truncate to the automatic-match cap BEFORE paging, and report the
-    # true size of what is on offer. The old order truncated to the page
-    # size and then sliced [start:start+size], so every page after the
-    # first came back empty while totalSize reported the truncated count -
-    # Plex was told there were 5 matches when there were 50.
-    if not hints.get('manual'):
-        items = items[:config.max_results]
+    # The cap comes before paging, and the total is of what's on offer.
+    items = matching.for_request(items, hints)
     total = len(items)
     return container(items[start:start + size], offset=start, total=total)
 
 
 def _match_season(hints):
     name = hints.get('parentTitle') or hints.get('title') or ''
-    site = _resolve_site(mapping.cleanup_title(name))
+    site = _parent_site(hints) or _resolve_site(mapping.cleanup_title(name))
     if not site:
         return container([])
 
@@ -477,25 +491,13 @@ def _match_episode(hints):
 
     start, size = paging()
     items = []
-    for idx, scene in enumerate(results):
-        if not isinstance(scene, dict):
-            continue
-        item = scene_to_episode(scene)
-        scene_date = (scene.get('date') or '')[:10]
-        if date and scene_date == date:
-            item['score'] = 100
-        else:
-            item['score'] = max(0, 90 - idx)
-        items.append(item)
+    judged = matching.judge(results, dict(
+        hints, title=' '.join(t for t in (site_name, date, title) if t)))
+    for (scene, _), score in zip(judged, matching.scores(judged)):
+        items.append(dict(scene_to_episode(scene), score=score))
 
-    items.sort(key=lambda i: i.get('score', 0), reverse=True)
-    # Truncate to the automatic-match cap BEFORE paging, and report the
-    # true size of what is on offer. The old order truncated to the page
-    # size and then sliced [start:start+size], so every page after the
-    # first came back empty while totalSize reported the truncated count -
-    # Plex was told there were 5 matches when there were 50.
-    if not hints.get('manual'):
-        items = items[:config.max_results]
+    # The cap comes before paging, and the total is of what's on offer.
+    items = matching.for_request(items, hints)
     total = len(items)
     return container(items[start:start + size], offset=start, total=total)
 

@@ -21,6 +21,7 @@ jobs:
       - run: python tests/test_rematch.py
       - run: python tests/test_pacing.py
       - run: python tests/test_jav.py
+      - run: python tests/test_matching.py
 
   image:
     needs: test

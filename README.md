@@ -107,6 +107,7 @@ Do the same with `http://your-server:8080/movies` for a library of full-length m
 A few things worth knowing:
 
 - **A refresh doesn't re-match.** Items that failed to match are stored as `local://` stubs and stay that way. Only a scan of a file Plex hasn't seen, or a manual **Fix Match**, matches again. After changing provider settings, Fix Match one item to check, then recreate the library.
+- **An automatic match gets only sure results.** Plex applies the top result however low its score, so a scene is offered only when its site, date, performers or title are in the file name, and enough of them agree. Anything less leaves the item unmatched. **Fix Match** still lists everything ThePornDB returned.
 - **If the new agent isn't in the dropdown,** hard-refresh Plex Web (`Ctrl+Shift+R`). The list is cached in the browser; `GET /system/agents?mediaType=1` on the server shows what's really registered.
 
 ## Configuration
@@ -120,6 +121,7 @@ Everything is an environment variable. Plex has no settings page for providers, 
 | `TPDB_JAV_ENABLE` | | `false` | Serve `/jav` |
 | `TPDB_JAV_CODES_ONLY` | | `false` | On `/jav`, answer nothing for a name with no release code, without asking ThePornDB |
 | `TPDB_MATCH_BY_FILENAME` | `match_by_filepath_enable` | `true` | Search by the filename rather than Plex's cleaned-up title |
+| `TPDB_SURE_MATCHES_ONLY` | | `true` | On an automatic match, answer only with results that fit the file name. `false` goes back to offering whatever ThePornDB returned |
 | `TPDB_CLEANUP_ENABLE` | `filepath_cleanup_enable` | `false` | Apply the cleanup regexes before searching |
 | `TPDB_OSHASH_ENABLE` | `oshash_matching_enable` | `false` | Leave it off. Plex's own hash makes ThePornDB reject the whole call with a 422 |
 | `TPDB_CUSTOM_TITLE_ENABLE` | `custom_title_enable` | `false` | Rewrite item titles |
