@@ -22,12 +22,15 @@ One container serves four providers on separate paths, so one deployment covers 
 
 - `/scenes` and `/movies` work like the bundle's Scenes and Movies agents: movie-type libraries, matched on filename, no renaming
 - The raw filename goes to ThePornDB's `parse` endpoint, as it did in the bundle. `Site - YYYY-MM-DD - Title`, release-style `Site.YY.MM.DD.stuff` and messier names all work
+- An automatic match is answered only when the result fits the filename on site, date, performers or title. Anything less stays unmatched, and Fix Match still lists it
+- `/jav` matches on the release code in the name, and never answers with a near one
 - Every bundle preference is an environment variable: cleanup regex, score method, custom title format, collection prefixes, oshash matching and collected tagging
 - Site, parent and network collections, with optional prefixes, so a movie library still browses by studio
 - An optional `/tv` provider that makes each site a show, each release year a season and each scene an episode
 - Plex names its match hints differently by library type (`name` and `file` for movies, `title` and `filename` for scenes). The provider reads every spelling it has seen
 - A site's scene list is fetched in parallel, 100 per page. For a 4,000-scene site that's 41 requests instead of 201
 - The cache is split into four tiers, so a library scan's one-off searches can't push out the site records every scene's collections need. Misses are cached too, duplicate requests are merged, and `/health` shows the counters
+- Requests to ThePornDB are paced to stay under its rate limit
 - When ThePornDB is down, Plex gets a 503 rather than an empty answer. Plex treats an empty answer as final and writes permanent `local://` stubs
 - `/scenes/selftest` makes a real API call and reports which fields came back, and which were missing or empty
 - `tools/rename_for_plex.py` renames a library to the form Plex's TV scanner can number, looking each file up on ThePornDB for its real title. Dry run by default
@@ -55,7 +58,7 @@ docker compose up -d
 
 Check it: **http://your-server:8080/scenes** should return a `MediaProvider` document.
 
-To update: `docker compose pull && docker compose up -d`. Coming from 1.x, see [Upgrading to 2.0.0](#upgrading-to-200).
+To update: `docker compose pull && docker compose up -d`. See [Upgrading to 2.1.0](#upgrading-to-210) first if you're on an older version.
 
 > **Keep it on your LAN.** Plex sends custom providers unauthenticated requests. Plex itself says that's fine for local hosting and advises against a public provider for now.
 
@@ -64,7 +67,7 @@ To update: `docker compose pull && docker compose up -d`. Coming from 1.x, see [
 ```yaml
 services:
   tpdb-provider:
-    image: ghcr.io/o51r15/tpdb-provider:latest   # or pin a version, e.g. :2.0.0
+    image: ghcr.io/o51r15/tpdb-provider:latest   # or pin a version, e.g. :2.1.0
     container_name: tpdb-provider
     restart: unless-stopped
     ports:
@@ -136,7 +139,7 @@ Everything is an environment variable. Plex has no settings page for providers, 
 | `TPDB_MIN_QUERY_LENGTH` | | `2` | Shortest query worth sending |
 | `TPDB_LOG_LEVEL` | `logging_level` | `INFO` | `DEBUG` logs the hints Plex sends |
 
-The **[Configuration](https://github.com/o51r15/ThePornDB-Provider/wiki/Configuration)** wiki page has all 38, each with the bundle preference it replaces.
+The **[Configuration](https://github.com/o51r15/ThePornDB-Provider/wiki/Configuration)** wiki page has every one, each with the bundle preference it replaces.
 
 ## The TV provider
 
@@ -148,11 +151,19 @@ If you don't want to rename anything, use `/scenes`. It matches on filename alon
 
 [TV Provider and Renaming](https://github.com/o51r15/ThePornDB-Provider/wiki/TV-Provider-and-Renaming) on the wiki has the details.
 
-## Upgrading to 2.0.0
+## Upgrading to 2.1.0
 
 Nothing to change. No identifiers changed, so existing libraries keep working.
 
-One behaviour is different. When ThePornDB can't be reached or rejects a request, the provider now answers **503** instead of an empty container. That's the point of the release: Plex reads an empty container as "this file matches nothing" and records it for good, so an outage used to cost you part of your library. A 503 gets retried.
+Automatic matches are stricter. Before, whatever ThePornDB listed first went on the file, right or not. Now a file with nothing that clearly fits stays unmatched for you to settle with Fix Match. `TPDB_SURE_MATCHES_ONLY=false` brings the old behaviour back.
+
+Upgrading doesn't touch what's already matched, wrong matches included. For one of those, choose Unmatch and then Match in Plex. Items left unmatched can be done in bulk, see [Recovering unmatched items](#recovering-unmatched-items).
+
+If Plex runs on Windows, try that even if you've done it before. Plex sends Windows paths with backslashes, which earlier versions read as part of the name, so most of those files found nothing.
+
+### From before 2.0.0
+
+When ThePornDB can't be reached or rejects a request, the provider now answers **503** instead of an empty container. That's the point of the release: Plex reads an empty container as "this file matches nothing" and records it for good, so an outage used to cost you part of your library. A 503 gets retried.
 
 A filename ThePornDB genuinely can't parse still gets an empty `200`.
 
@@ -191,10 +202,10 @@ Some of how Plex talks to providers isn't documented, and I found most of it by 
 |---|---|---|
 | `ghcr.io/o51r15/tpdb-provider:dev` | On every push to `main` | Yes, follows the latest commit |
 | `ghcr.io/o51r15/tpdb-provider:latest` | On tagged releases | Yes, follows the newest release |
-| `ghcr.io/o51r15/tpdb-provider:2.0` | On tagged releases | Yes, follows the newest 2.0.x |
-| `ghcr.io/o51r15/tpdb-provider:2.0.0` | For that release | No. Pin to this |
+| `ghcr.io/o51r15/tpdb-provider:2.1` | On tagged releases | Yes, follows the newest 2.1.x |
+| `ghcr.io/o51r15/tpdb-provider:2.1.0` | For that release | No. Pin to this |
 
-Every tag is built for `linux/amd64` and `linux/arm64`. Image tags have no `v` in front, even though git tags do: `git tag v2.0.0` builds `:2.0.0`. `:dev` is where changes land first and can break.
+Every tag is built for `linux/amd64` and `linux/arm64`. Image tags have no `v` in front, even though git tags do: `git tag v2.1.0` builds `:2.1.0`. `:dev` is where changes land first and can break.
 
 ## Tests
 
@@ -202,9 +213,12 @@ Every tag is built for `linux/amd64` and `linux/arm64`. Image tags have no `v` i
 python3 tests/test_provider.py
 python3 tests/test_tv.py
 python3 tests/test_rematch.py
+python3 tests/test_pacing.py
+python3 tests/test_jav.py
+python3 tests/test_matching.py
 ```
 
-ThePornDB is stubbed, so no token is needed. They cover the manifest, every match path, paging by query parameter and by header, the nested container shapes, episode numbering, hint names, hash handling, how upstream failures are classified, and keeping the cache tiers apart. Every one was written for a bug that actually happened against a live Plex server; [CONTRIBUTING.md](CONTRIBUTING.md) has the bar for new ones.
+ThePornDB is stubbed, so no token is needed. They cover the manifest, every match path, what counts as a sure match, paging by query parameter and by header, the nested container shapes, episode numbering, hint names, hash handling, how upstream failures are classified, and keeping the cache tiers apart. Every one was written for a bug that actually happened against a live Plex server; [CONTRIBUTING.md](CONTRIBUTING.md) has the bar for new ones.
 
 ## Documentation
 
