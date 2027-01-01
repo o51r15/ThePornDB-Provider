@@ -25,7 +25,9 @@ SURE_TOP, SURE_FLOOR, GUESS_TOP = 100, 90, 75
 FULL_DATE_RE = re.compile(r'(?<!\d)((?:19|20)\d\d)[-._ ](\d\d)[-._ ](\d\d)(?!\d)')
 SHORT_DATE_RE = re.compile(r'(?<!\d)(\d\d)[-._ ](\d\d)[-._ ](\d\d)(?!\d)')
 YEAR_RE = re.compile(r'(?<!\d)((?:19|20)\d\d)(?!\d)')
-BRACKETS_RE = re.compile(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}')
+# Innermost pairs only: with the opening bracket allowed inside, a name that
+# is nothing but '[[[[...' was read again from every one of them.
+BRACKETS_RE = re.compile(r'\[[^\[\]]*\]|\([^()]*\)|\{[^{}]*\}')
 # One disc or part of a film ('Title (2016) cd2'), and a copy's '(1)'.
 DISC_RE = re.compile(r'(?<![A-Za-z0-9])(?:cd|dvd|disc|disk)[ ._-]?\d{1,2}(?![A-Za-z0-9])', re.I)
 # How far a release's date may be from ThePornDB's: sites, networks and

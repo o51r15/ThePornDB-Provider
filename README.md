@@ -67,7 +67,7 @@ To update: `docker compose pull && docker compose up -d`. See [Upgrading to 2.1.
 ```yaml
 services:
   tpdb-provider:
-    image: ghcr.io/o51r15/tpdb-provider:latest   # or pin a version, e.g. :2.1.0
+    image: ghcr.io/o51r15/tpdb-provider:latest   # or pin a version, e.g. :2.1.1
     container_name: tpdb-provider
     restart: unless-stopped
     ports:
@@ -203,9 +203,9 @@ Some of how Plex talks to providers isn't documented, and I found most of it by 
 | `ghcr.io/o51r15/tpdb-provider:dev` | On every push to `main` | Yes, follows the latest commit |
 | `ghcr.io/o51r15/tpdb-provider:latest` | On tagged releases | Yes, follows the newest release |
 | `ghcr.io/o51r15/tpdb-provider:2.1` | On tagged releases | Yes, follows the newest 2.1.x |
-| `ghcr.io/o51r15/tpdb-provider:2.1.0` | For that release | No. Pin to this |
+| `ghcr.io/o51r15/tpdb-provider:2.1.1` | For that release | No. Pin to this |
 
-Every tag is built for `linux/amd64` and `linux/arm64`. Image tags have no `v` in front, even though git tags do: `git tag v2.1.0` builds `:2.1.0`. `:dev` is where changes land first and can break.
+Every tag is built for `linux/amd64` and `linux/arm64`. Image tags have no `v` in front, even though git tags do: `git tag v2.1.1` builds `:2.1.1`. `:dev` is where changes land first and can break.
 
 ## Tests
 

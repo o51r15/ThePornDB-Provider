@@ -93,7 +93,7 @@ class Config(object):
     # --- provider identity ---
     identifier = _str('TPDB_IDENTIFIER', 'tv.plex.agents.custom.theporndb.scenes')
     title = _str('TPDB_TITLE', 'ThePornDB Scenes')
-    version = _str('TPDB_VERSION', '2.1.0')
+    version = _str('TPDB_VERSION', '2.1.1')
 
     # --- matching ---
     # 'default' = upstream relevance order, 'custom' = Levenshtein against a format string

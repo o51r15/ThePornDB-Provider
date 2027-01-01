@@ -993,5 +993,85 @@ class MinQueryLengthTests(unittest.TestCase):
             tpdb.config.min_query_length = old
 
 
+class UntrustedIdTests(unittest.TestCase):
+    """An id from a request or a filename must not change what is asked.
+
+    Ids go into the upstream path, and the request carries the owner's
+    token. '[TPDBID=x?add_to_collection=1]' added a scene to the owner's
+    collection with TPDB_SAVE_TO_COLLECTION off, and a rating key with an
+    encoded '?' or '../' reached another path altogether.
+    """
+
+    BAD = ('abc?add_to_collection=1', '../sites/1', 'a/b', 'a%2Fb', 'a b',
+           '..', '', 'a#b', 'a&b=c', 'x' * 201, None, True)
+
+    def setUp(self):
+        self.app = create_app().test_client()
+
+    def test_only_ids_are_ids(self):
+        for good in ('abc-123', 'some_slug-2', 0, 92,
+                     '0a1b2c3d-4e5f-6789-abcd-ef0123456789'):
+            self.assertEqual(tpdb.clean_id(good), '%s' % good)
+        for bad in self.BAD:
+            self.assertIsNone(tpdb.clean_id(bad), bad)
+
+    def test_nothing_is_asked_for_a_bad_id(self):
+        with mock.patch.object(tpdb, 'get_json') as m:
+            for bad in self.BAD:
+                self.assertIsNone(tpdb.get_scene(bad, add_to_collection=True))
+                self.assertIsNone(tpdb.get_site(bad))
+                self.assertEqual(tpdb.scenes_for_site(bad), [])
+            self.assertIsNone(tpdb.get_scene('abc', kind='sites/1/..'))
+        m.assert_not_called()
+
+    def test_a_good_id_is_asked_for_as_before(self):
+        with mock.patch.object(tpdb, 'get_json', return_value={'data': SCENE}) as m:
+            self.assertEqual(tpdb.get_scene('abc-123', kind='movies'), SCENE)
+            self.assertEqual(tpdb.get_site(10), SCENE)
+        self.assertEqual([c[0][0] for c in m.call_args_list],
+                         ['/movies/abc-123', '/sites/10'])
+
+    def test_bad_rating_keys_are_not_found(self):
+        with mock.patch.object(tpdb, 'get_json') as m:
+            for url in ('/scenes/library/metadata/abc%3Fadd_to_collection=1',
+                        '/scenes/library/metadata/abc%3Fx=1/images',
+                        '/movies/library/metadata/..%3Fq=1',
+                        '/tv/library/metadata/show-92%3Fq=1',
+                        '/tv/library/metadata/ep-a%3Fadd_to_collection=1',
+                        '/tv/library/metadata/show-..%2E/children'):
+                self.assertEqual(self.app.get(url).status_code, 404, url)
+        m.assert_not_called()
+
+    def test_a_bracket_that_holds_no_id_is_part_of_the_name(self):
+        for name in ('Scene [TPDBID=abc?add_to_collection=1].mkv',
+                     'Scene [TPDBID=../sites/1].mkv',
+                     'Scene [TPDBID=].mkv'):
+            self.assertIsNone(mapping.extract_id(name), name)
+        self.assertIsNone(mapping.extract_id(
+            'https://theporndb.net/scenes/abc%3Fx=1'))
+        self.assertEqual(mapping.extract_id(
+            'https://theporndb.net/scenes/abc-123?x=1'), 'abc-123')
+        with mock.patch.object(tpdb, 'get_json') as gj, \
+             mock.patch.object(tpdb, 'search_scenes', return_value=[]) as search:
+            r = self.app.post('/scenes/library/metadata/matches', json={
+                'type': 1,
+                'filename': 'Whatever [TPDBID=abc?add_to_collection=1].mp4'})
+        self.assertEqual(r.status_code, 200)
+        gj.assert_not_called()
+        search.assert_called()
+
+
+class SelftestTests(unittest.TestCase):
+    def test_an_outage_is_named_without_its_details(self):
+        secret = 'upstream 422 for https://api.example/x params={} body=token'
+        with mock.patch.object(tpdb, 'search_scenes',
+                               side_effect=tpdb.UpstreamUnavailable(secret)):
+            r = create_app().test_client().get('/scenes/selftest')
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.get_json()['status'], 'error')
+        self.assertNotIn('api.example', r.get_data(as_text=True))
+        self.assertNotIn('token', r.get_data(as_text=True))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

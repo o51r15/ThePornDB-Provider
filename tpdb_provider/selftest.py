@@ -4,8 +4,12 @@ The TPDB API needs a token for every call, so field names can only be
 validated once a real key is configured. This endpoint does that in one
 request and reports exactly which expected fields are missing.
 """
+import logging
+
 from .config import config
 from . import mapping, tpdb
+
+log = logging.getLogger(__name__)
 
 # Fields mapping.py reads. dotted = nested. '[]' = list of objects.
 SEARCH_FIELDS = ['id', 'title', 'date', 'site', 'site.id', 'site.name',
@@ -75,8 +79,13 @@ def run(query):
         # Name the real problem rather than letting the app-level 503
         # handler answer with its generic body - the whole point of a
         # selftest is saying which step broke.
+        # The reason goes to the log, not the answer: it holds the
+        # upstream URL, the parameters and a piece of ThePornDB's reply,
+        # and /selftest answers anyone who can reach the port.
+        log.warning('selftest: upstream unavailable: %s', exc)
         report['status'] = 'error'
-        report['error'] = 'upstream unavailable: %s' % exc
+        report['error'] = ('ThePornDB could not be reached or refused the '
+                           'request; the container log has the reason')
         return report
     report['search'] = {'resultCount': len(results)}
 

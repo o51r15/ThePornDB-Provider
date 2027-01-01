@@ -200,5 +200,21 @@ class OutageTests(unittest.TestCase):
         self.assertEqual(tpdb.down_for(), 0)
 
 
+class BracketTests(unittest.TestCase):
+    def test_brackets_come_off_as_before(self):
+        strip = lambda t: ' '.join(matching.BRACKETS_RE.sub(' ', t).split())
+        self.assertEqual(strip('A Walk [1080p] (2021) {x} in the Garden'),
+                         'A Walk in the Garden')
+        self.assertEqual(strip('Title [a] [b]'), 'Title')
+        self.assertEqual(strip('Title [open'), 'Title [open')
+
+    def test_a_name_of_open_brackets_costs_nothing(self):
+        import time
+        for ch in '[({':
+            began = time.monotonic()
+            matching.Name({'title': ch * 200000})
+            self.assertLess(time.monotonic() - began, 2, ch)
+
+
 if __name__ == '__main__':
     unittest.main()

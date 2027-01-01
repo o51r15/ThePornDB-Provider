@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import quote
 
 import requests
 
@@ -381,16 +382,50 @@ def search_jav(query, everything=False):
     return exact + [r for r in rows if r not in exact] if everything else exact
 
 
+# What an id may be made of: ThePornDB's are numbers, UUIDs and slugs, and
+# safe_rating_key writes nothing else into a rating key. Ids arrive from
+# outside - a rating key in the request path, a [TPDBID=...] in a filename -
+# and go into the upstream path, so one holding '?', '/', '..' or '%' could
+# turn a lookup into a different request made with the owner's token:
+# another path, or add_to_collection=1 with TPDB_SAVE_TO_COLLECTION off.
+ID_RE = re.compile(r'[A-Za-z0-9_-]{1,200}')
+KINDS = ('scenes', 'movies', 'jav')
+
+
+def clean_id(value):
+    """The id as text if it can only be an id, else None."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = '%s' % value
+    return text if ID_RE.fullmatch(text) else None
+
+
+def _record_path(collection, record_id):
+    """'/<collection>/<id>', or None for an id that isn't one. Nothing is
+    asked upstream for those: no such record, which is what it is."""
+    cleaned = clean_id(record_id)
+    if cleaned is None:
+        log.info('not an id, not looked up: %.80r', record_id)
+        return None
+    return '/%s/%s' % (collection, quote(cleaned, safe=''))
+
+
 def get_scene(scene_id, add_to_collection=False, kind='scenes'):
+    path = _record_path(kind, scene_id) if kind in KINDS else None
+    if path is None:
+        return None
     params = {'add_to_collection': 1} if add_to_collection else None
-    body = get_json('/%s/%s' % (kind, scene_id), params, tier=cache_core.RECORD)
+    body = get_json(path, params, tier=cache_core.RECORD)
     if not body:
         return None
     return body.get('data')
 
 
 def get_site(site_id):
-    body = get_json('/sites/%s' % site_id, tier=cache_core.SITE)
+    path = _record_path('sites', site_id)
+    if path is None:
+        return None
+    body = get_json(path, tier=cache_core.SITE)
     if not body:
         return None
     return body.get('data')
@@ -414,6 +449,9 @@ def scenes_for_site(site_id, max_pages=None):
     ~36s wall time, almost all of it network wait, which Plex will not sit
     through.
     """
+    site_id = clean_id(site_id)
+    if site_id is None:
+        return []
     if max_pages is None:
         max_pages = config.max_site_pages
 

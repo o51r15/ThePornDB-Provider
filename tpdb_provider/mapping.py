@@ -11,9 +11,11 @@ log = logging.getLogger(__name__)
 # Plex metadata type ids
 TYPE_MOVIE = 1
 
+# An id is letters, numbers, dashes and underscores (tpdb.ID_RE). Anything
+# else in the brackets is not an id, and the name is searched as a name.
 ID_REGEXES = [
-    re.compile(r'\[(?:theporndbid|TPDBID)=(?P<id>[^\]]+)\]', re.IGNORECASE),
-    re.compile(r'^https?://(?:api\.)?theporndb\.net/(?:scenes|movies|jav)/(?P<id>[^/?#]+)', re.IGNORECASE),
+    re.compile(r'\[(?:theporndbid|TPDBID)=(?P<id>[A-Za-z0-9_-]{1,200})\]', re.IGNORECASE),
+    re.compile(r'^https?://(?:api\.)?theporndb\.net/(?:scenes|movies|jav)/(?P<id>[A-Za-z0-9_-]{1,200})(?=[/?#]|$)', re.IGNORECASE),
 ]
 
 _RATING_KEY_SAFE = re.compile(r'[^A-Za-z0-9_-]')
